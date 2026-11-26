@@ -29,7 +29,10 @@ import { CHANNEL_STATUSES } from '../../db/schemas/social.schema';
 import { SocialService } from './social.service';
 import {
   ConnectChannelDto,
+  CreateSocialPostDto,
   CreateSocialProfileDto,
+  MediaPresignDto,
+  ReplyGbpReviewDto,
   TestChannelDto,
   UpdateSocialProfileDto,
 } from './dto/social.dto';
@@ -270,6 +273,187 @@ export class SocialController {
   @ApiOperation({ summary: 'Disconnect channel (stops Zernio billing for it)' })
   disconnect(@Param('id') id: string, @AuthAdmin() authUser: any) {
     return this.socialService.disconnectChannel(id, authUser.id);
+  }
+
+  // ---------- posts ----------
+
+  @RequirePermissions('create:channel')
+  @Post('posts')
+  @ApiOperation({
+    summary: 'Create / schedule a social post',
+    description:
+      'Publish now, schedule, or save draft to one or more channels (same profile). For Google Business, optional `gbp` adds topicType / CTA / event / offer.',
+  })
+  createPost(@Body() dto: CreateSocialPostDto, @AuthAdmin() authUser: any) {
+    return this.socialService.createSocialPost(dto, authUser.id);
+  }
+
+  @RequirePermissions('read:channel')
+  @Get('posts')
+  @ApiOperation({ summary: 'List posts for a profile or channel' })
+  @ApiQuery({ name: 'profileId', required: false })
+  @ApiQuery({ name: 'channelId', required: false })
+  @ApiQuery({ name: 'status', required: false })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'cursor', required: false })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'fromDate', required: false })
+  @ApiQuery({ name: 'toDate', required: false })
+  listPosts(
+    @Query('profileId') profileId?: string,
+    @Query('channelId') channelId?: string,
+    @Query('status') status?: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+    @Query('cursor') cursor?: string,
+    @Query('search') search?: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+  ) {
+    return this.socialService.listSocialPosts({
+      profileId,
+      channelId,
+      status,
+      page,
+      limit,
+      cursor,
+      search,
+      fromDate,
+      toDate,
+    });
+  }
+
+  @RequirePermissions('read:channel')
+  @Get('posts/:id')
+  @ApiOperation({ summary: 'Get one post' })
+  getPost(@Param('id') id: string) {
+    return this.socialService.getSocialPost(id);
+  }
+
+  @RequirePermissions('delete:channel')
+  @Delete('posts/:id')
+  @ApiOperation({ summary: 'Delete a draft / scheduled / failed post' })
+  deletePost(@Param('id') id: string, @AuthAdmin() authUser: any) {
+    return this.socialService.deleteSocialPost(id, authUser.id);
+  }
+
+  @RequirePermissions('create:channel')
+  @Post('media/presign')
+  @ApiOperation({
+    summary: 'Get a presigned upload URL for post media',
+    description:
+      'PUT file bytes to `uploadUrl`, then pass `publicUrl` in Create Post `mediaItems`.',
+  })
+  mediaPresign(@Body() dto: MediaPresignDto) {
+    return this.socialService.getMediaPresign(dto);
+  }
+
+  // ---------- Google Business reviews & analytics ----------
+
+  @RequirePermissions('read:channel')
+  @Get('channel/:id/reviews')
+  @ApiOperation({ summary: 'List Google Business reviews' })
+  @ApiQuery({ name: 'pageSize', required: false, type: Number })
+  @ApiQuery({ name: 'pageToken', required: false })
+  @ApiQuery({ name: 'locationId', required: false })
+  listReviews(
+    @Param('id') id: string,
+    @Query('pageSize') pageSize?: number,
+    @Query('pageToken') pageToken?: string,
+    @Query('locationId') locationId?: string,
+  ) {
+    return this.socialService.listGbpReviews(id, {
+      pageSize,
+      pageToken,
+      locationId,
+    });
+  }
+
+  @RequirePermissions('read:channel')
+  @Get('channel/:id/reviews/:reviewId')
+  @ApiOperation({ summary: 'Get one Google Business review' })
+  @ApiQuery({ name: 'locationId', required: false })
+  getReview(
+    @Param('id') id: string,
+    @Param('reviewId') reviewId: string,
+    @Query('locationId') locationId?: string,
+  ) {
+    return this.socialService.getGbpReview(id, reviewId, { locationId });
+  }
+
+  @RequirePermissions('update:channel')
+  @Post('channel/:id/reviews/:reviewId/reply')
+  @ApiOperation({ summary: 'Reply to a Google Business review' })
+  replyReview(
+    @Param('id') id: string,
+    @Param('reviewId') reviewId: string,
+    @Body() dto: ReplyGbpReviewDto,
+    @AuthAdmin() authUser: any,
+  ) {
+    return this.socialService.replyGbpReview(
+      id,
+      reviewId,
+      dto,
+      authUser.id,
+    );
+  }
+
+  @RequirePermissions('update:channel')
+  @Delete('channel/:id/reviews/:reviewId/reply')
+  @ApiOperation({ summary: 'Delete a Google Business review reply' })
+  deleteReviewReply(
+    @Param('id') id: string,
+    @Param('reviewId') reviewId: string,
+    @AuthAdmin() authUser: any,
+  ) {
+    return this.socialService.deleteGbpReviewReply(id, reviewId, authUser.id);
+  }
+
+  @RequirePermissions('read:channel')
+  @Get('channel/:id/gbp/performance')
+  @ApiOperation({
+    summary: 'Google Business performance metrics',
+    description:
+      'Impressions, calls, direction requests, website clicks, etc. Dates YYYY-MM-DD.',
+  })
+  @ApiQuery({ name: 'fromDate', required: false })
+  @ApiQuery({ name: 'toDate', required: false })
+  @ApiQuery({
+    name: 'metrics',
+    required: false,
+    description: 'Comma-separated metric names (optional)',
+  })
+  gbpPerformance(
+    @Param('id') id: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+    @Query('metrics') metrics?: string,
+  ) {
+    return this.socialService.getGbpPerformance(id, {
+      fromDate,
+      toDate,
+      metrics,
+    });
+  }
+
+  @RequirePermissions('read:channel')
+  @Get('channel/:id/gbp/search-keywords')
+  @ApiOperation({ summary: 'Google Business search keywords' })
+  @ApiQuery({ name: 'startMonth', required: false, description: 'YYYY-MM' })
+  @ApiQuery({ name: 'endMonth', required: false, description: 'YYYY-MM' })
+  @ApiQuery({ name: 'pageToken', required: false })
+  gbpKeywords(
+    @Param('id') id: string,
+    @Query('startMonth') startMonth?: string,
+    @Query('endMonth') endMonth?: string,
+    @Query('pageToken') pageToken?: string,
+  ) {
+    return this.socialService.getGbpSearchKeywords(id, {
+      startMonth,
+      endMonth,
+      pageToken,
+    });
   }
 }
 

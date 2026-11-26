@@ -5,7 +5,9 @@
 **Swagger:** `/swagger/customer` · `/swagger/backend`  
 **Dev test UI:** `/test/social/` (backend harness — not production UI)
 
-This doc covers the **complete phase-1 flow**: OTP login → Zernio profile (auto) → connect Instagram / Google / Facebook → health check → leads. Posting / comments / DMs APIs come in a later phase; connect must work first.
+This doc covers the **complete phase-1 flow**: OTP login → Zernio profile (auto) → connect Instagram / Google / Facebook → health check → leads.
+
+**Posts, Google reviews, and GBP analytics** are documented separately: [Google GBP Posts, Reviews & Analytics](./Google-GBP-Posts-Reviews-Frontend-Guide.md).
 
 ---
 

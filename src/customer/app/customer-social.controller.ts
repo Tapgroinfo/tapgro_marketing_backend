@@ -23,6 +23,9 @@ import { Platform } from '../../db/schemas/platform.schema';
 import { SocialService } from '../../backend/social/social.service';
 import {
   ConnectChannelDto,
+  CreateSocialPostDto,
+  MediaPresignDto,
+  ReplyGbpReviewDto,
   TestChannelDto,
 } from '../../backend/social/dto/social.dto';
 import { CurrentCustomer, CustomerJwtGuard } from '../auth/customer-auth.guard';
@@ -183,9 +186,218 @@ export class CustomerSocialController {
     );
   }
 
-  private async assertMine(customer: CustomerDocument, channelId: string) {
+  // ---------- posts ----------
+
+  @Post('media/presign')
+  @ApiOperation({
+    summary: 'Presign media upload for a post',
+    description:
+      'PUT file bytes to uploadUrl, then use publicUrl in POST /posts mediaItems.',
+  })
+  mediaPresign(@Body() dto: MediaPresignDto) {
+    return this.socialService.getMediaPresign(dto);
+  }
+
+  @Post('posts')
+  @ApiOperation({
+    summary: 'Create / schedule a post on my channels',
+    description:
+      'channelIds must be mine. Use gbp extras for Google Business topicType / CTA / event / offer.',
+  })
+  async createPost(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Body() dto: CreateSocialPostDto,
+  ) {
+    const profile = await this.requireProfile(customer);
+    for (const channelId of dto.channelIds) {
+      await this.socialService.assertChannelInProfile(channelId, profile._id);
+    }
+    return this.socialService.createSocialPost(dto, null);
+  }
+
+  @Get('posts')
+  @ApiOperation({ summary: 'List my posts' })
+  @ApiQuery({ name: 'channelId', required: false })
+  @ApiQuery({ name: 'status', required: false })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'cursor', required: false })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'fromDate', required: false })
+  @ApiQuery({ name: 'toDate', required: false })
+  async listPosts(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Query('channelId') channelId?: string,
+    @Query('status') status?: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+    @Query('cursor') cursor?: string,
+    @Query('search') search?: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+  ) {
+    const profile = await this.requireProfile(customer);
+    return this.socialService.listSocialPosts(
+      {
+        channelId,
+        status,
+        page,
+        limit,
+        cursor,
+        search,
+        fromDate,
+        toDate,
+      },
+      profile._id,
+    );
+  }
+
+  @Get('posts/:id')
+  @ApiOperation({ summary: 'Get one of my posts' })
+  async getPost(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Param('id') id: string,
+  ) {
+    const profile = await this.requireProfile(customer);
+    return this.socialService.getSocialPost(id, profile._id);
+  }
+
+  @Delete('posts/:id')
+  @ApiOperation({ summary: 'Delete one of my posts' })
+  async deletePost(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Param('id') id: string,
+  ) {
+    const profile = await this.requireProfile(customer);
+    return this.socialService.deleteSocialPost(id, null, profile._id);
+  }
+
+  // ---------- Google Business reviews & analytics ----------
+
+  @Get('channels/:id/reviews')
+  @ApiOperation({ summary: 'List Google Business reviews for my channel' })
+  @ApiQuery({ name: 'pageSize', required: false, type: Number })
+  @ApiQuery({ name: 'pageToken', required: false })
+  @ApiQuery({ name: 'locationId', required: false })
+  async listReviews(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Param('id') id: string,
+    @Query('pageSize') pageSize?: number,
+    @Query('pageToken') pageToken?: string,
+    @Query('locationId') locationId?: string,
+  ) {
+    const profile = await this.requireProfile(customer);
+    return this.socialService.listGbpReviews(
+      id,
+      { pageSize, pageToken, locationId },
+      profile._id,
+    );
+  }
+
+  @Get('channels/:id/reviews/:reviewId')
+  @ApiOperation({ summary: 'Get one Google Business review' })
+  @ApiQuery({ name: 'locationId', required: false })
+  async getReview(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Param('id') id: string,
+    @Param('reviewId') reviewId: string,
+    @Query('locationId') locationId?: string,
+  ) {
+    const profile = await this.requireProfile(customer);
+    return this.socialService.getGbpReview(
+      id,
+      reviewId,
+      { locationId },
+      profile._id,
+    );
+  }
+
+  @Post('channels/:id/reviews/:reviewId/reply')
+  @ApiOperation({ summary: 'Reply to a Google Business review' })
+  async replyReview(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Param('id') id: string,
+    @Param('reviewId') reviewId: string,
+    @Body() dto: ReplyGbpReviewDto,
+  ) {
+    const profile = await this.requireProfile(customer);
+    return this.socialService.replyGbpReview(
+      id,
+      reviewId,
+      dto,
+      null,
+      profile._id,
+    );
+  }
+
+  @Delete('channels/:id/reviews/:reviewId/reply')
+  @ApiOperation({ summary: 'Delete my reply on a Google Business review' })
+  async deleteReviewReply(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Param('id') id: string,
+    @Param('reviewId') reviewId: string,
+  ) {
+    const profile = await this.requireProfile(customer);
+    return this.socialService.deleteGbpReviewReply(
+      id,
+      reviewId,
+      null,
+      profile._id,
+    );
+  }
+
+  @Get('channels/:id/gbp/performance')
+  @ApiOperation({ summary: 'Google Business performance metrics' })
+  @ApiQuery({ name: 'fromDate', required: false })
+  @ApiQuery({ name: 'toDate', required: false })
+  @ApiQuery({ name: 'metrics', required: false })
+  async gbpPerformance(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Param('id') id: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+    @Query('metrics') metrics?: string,
+  ) {
+    const profile = await this.requireProfile(customer);
+    return this.socialService.getGbpPerformance(
+      id,
+      { fromDate, toDate, metrics },
+      profile._id,
+    );
+  }
+
+  @Get('channels/:id/gbp/search-keywords')
+  @ApiOperation({ summary: 'Google Business search keywords' })
+  @ApiQuery({ name: 'startMonth', required: false })
+  @ApiQuery({ name: 'endMonth', required: false })
+  @ApiQuery({ name: 'pageToken', required: false })
+  async gbpKeywords(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Param('id') id: string,
+    @Query('startMonth') startMonth?: string,
+    @Query('endMonth') endMonth?: string,
+    @Query('pageToken') pageToken?: string,
+  ) {
+    const profile = await this.requireProfile(customer);
+    return this.socialService.getGbpSearchKeywords(
+      id,
+      { startMonth, endMonth, pageToken },
+      profile._id,
+    );
+  }
+
+  private async requireProfile(customer: CustomerDocument) {
     const profile = await this.socialService.findCustomerProfile(customer.id);
-    if (!profile) throw new NotFoundException('Channel not found');
+    if (!profile) {
+      throw new NotFoundException(
+        'No social profile yet — connect a channel first',
+      );
+    }
+    return profile;
+  }
+
+  private async assertMine(customer: CustomerDocument, channelId: string) {
+    const profile = await this.requireProfile(customer);
     return this.socialService.assertChannelInProfile(channelId, profile._id);
   }
 }

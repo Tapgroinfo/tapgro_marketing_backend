@@ -1,15 +1,24 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
+  ArrayMinSize,
+  IsArray,
   IsBoolean,
   IsIn,
+  IsInt,
+  IsISO8601,
   IsMongoId,
   IsNotEmpty,
+  IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   IsUrl,
   Matches,
   MaxLength,
+  Min,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
 
 export class CreateSocialProfileDto {
@@ -166,4 +175,158 @@ export class TestChannelDto {
     message: 'Set confirmPublish=true to publish a real test post',
   })
   confirmPublish?: boolean;
+}
+
+export class SocialMediaItemDto {
+  @ApiProperty({ enum: ['image', 'video'], default: 'image' })
+  @IsIn(['image', 'video'])
+  type: 'image' | 'video';
+
+  @ApiProperty({
+    example: 'https://cdn.example.com/post.jpg',
+    description: 'Public HTTPS URL (upload via POST /media/presign first)',
+  })
+  @IsUrl({ require_protocol: true })
+  url: string;
+}
+
+export class GbpCallToActionDto {
+  @ApiProperty({
+    enum: ['LEARN_MORE', 'BOOK', 'ORDER', 'SHOP', 'SIGN_UP', 'CALL'],
+  })
+  @IsIn(['LEARN_MORE', 'BOOK', 'ORDER', 'SHOP', 'SIGN_UP', 'CALL'])
+  type: 'LEARN_MORE' | 'BOOK' | 'ORDER' | 'SHOP' | 'SIGN_UP' | 'CALL';
+
+  @ApiProperty({ example: 'https://tapgro.com/book' })
+  @IsUrl({ require_protocol: true })
+  url: string;
+}
+
+/** Optional Google Business Profile extras applied to google_business targets. */
+export class GbpPostOptionsDto {
+  @ApiPropertyOptional({ enum: ['STANDARD', 'EVENT', 'OFFER'], default: 'STANDARD' })
+  @IsOptional()
+  @IsIn(['STANDARD', 'EVENT', 'OFFER'])
+  topicType?: 'STANDARD' | 'EVENT' | 'OFFER';
+
+  @ApiPropertyOptional({ type: GbpCallToActionDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => GbpCallToActionDto)
+  callToAction?: GbpCallToActionDto;
+
+  @ApiPropertyOptional({
+    description:
+      'Required when topicType=EVENT. Pass Zernio event object (title + schedule).',
+  })
+  @IsOptional()
+  @IsObject()
+  event?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    description:
+      'Required when topicType=OFFER. Pass Zernio offer object (couponCode, redeemOnlineUrl, terms….).',
+  })
+  @IsOptional()
+  @IsObject()
+  offer?: Record<string, unknown>;
+
+  @ApiPropertyOptional({ example: 'en' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  languageCode?: string;
+}
+
+export class CreateSocialPostDto {
+  @ApiProperty({
+    type: [String],
+    example: ['665f1c0a9e2b5af0012ab34cd'],
+    description: 'TapGro SocialChannel ids to publish to (same profile).',
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @IsMongoId({ each: true })
+  channelIds: string[];
+
+  @ApiPropertyOptional({ example: 'Weekend glow-up special ✨' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(5000)
+  content?: string;
+
+  @ApiPropertyOptional({ example: 'Weekend offer' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  title?: string;
+
+  @ApiPropertyOptional({ type: [SocialMediaItemDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => SocialMediaItemDto)
+  mediaItems?: SocialMediaItemDto[];
+
+  @ApiPropertyOptional({
+    description: 'Publish immediately (takes precedence over scheduledFor).',
+    default: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  publishNow?: boolean;
+
+  @ApiPropertyOptional({
+    example: '2026-12-01T10:00:00+05:30',
+    description:
+      'ISO 8601 schedule time. Required when publishNow is false and not a draft.',
+  })
+  @IsOptional()
+  @IsISO8601()
+  scheduledFor?: string;
+
+  @ApiPropertyOptional({ description: 'Save as draft (no publish).' })
+  @IsOptional()
+  @IsBoolean()
+  isDraft?: boolean;
+
+  @ApiPropertyOptional({ type: GbpPostOptionsDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => GbpPostOptionsDto)
+  gbp?: GbpPostOptionsDto;
+}
+
+export class MediaPresignDto {
+  @ApiProperty({ example: 'post-hero.jpg' })
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(255)
+  filename: string;
+
+  @ApiProperty({
+    example: 'image/jpeg',
+    description: 'MIME type (image/jpeg, image/png, video/mp4, …)',
+  })
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(100)
+  contentType: string;
+
+  @ApiPropertyOptional({ description: 'File size in bytes (max 5GB)' })
+  @IsOptional()
+  @IsNumber()
+  @IsInt()
+  @Min(1)
+  size?: number;
+}
+
+export class ReplyGbpReviewDto {
+  @ApiProperty({
+    example: 'Thank you for visiting Glow Salon — we loved having you!',
+  })
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(4000)
+  comment: string;
 }

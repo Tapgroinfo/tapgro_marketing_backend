@@ -10,6 +10,8 @@ Related: [Customer app guide](./Customer-Social-Frontend-Guide.md)
 
 This doc is the complete manager-panel flow for phase 1: login → Zernio settings → platforms → customers → social profiles/channels → leads → dashboard / logs.
 
+**Posts, Google reviews, and GBP analytics (admin APIs):** [Google GBP Posts, Reviews & Analytics](./Google-GBP-Posts-Reviews-Frontend-Guide.md).
+
 ---
 
 ## 1. Panel map (screens to build)

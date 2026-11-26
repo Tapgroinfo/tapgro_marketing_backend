@@ -31,7 +31,10 @@ import {
 } from '../../utils/platform.constants';
 import { ZernioAccountHealth, ZernioClient } from './zernio.client';
 import {
+  CreateSocialPostDto,
   CreateSocialProfileDto,
+  MediaPresignDto,
+  ReplyGbpReviewDto,
   TestChannelDto,
   UpdateSocialProfileDto,
 } from './dto/social.dto';
@@ -794,6 +797,316 @@ export class SocialService {
     });
   }
 
+  // ---------- posts ----------
+
+  async createSocialPost(dto: CreateSocialPostDto, user_id: string | null) {
+    const channels = await this.loadPostChannels(dto.channelIds);
+    const profile = await this.findProfileOrFail(channels[0].profile.toString());
+
+    const publishNow = dto.isDraft
+      ? false
+      : dto.publishNow !== undefined
+        ? dto.publishNow
+        : !dto.scheduledFor;
+
+    if (!dto.isDraft && !publishNow && !dto.scheduledFor) {
+      throw new BadRequestException(
+        'Send publishNow=true or scheduledFor (ISO), or isDraft=true',
+      );
+    }
+    if (!dto.content && !(dto.mediaItems && dto.mediaItems.length)) {
+      throw new BadRequestException('content or mediaItems is required');
+    }
+
+    for (const channel of channels) {
+      if (channel.status === 'disconnected') {
+        throw new BadRequestException(
+          `Channel ${channel.id} is disconnected — reconnect first`,
+        );
+      }
+      if (channel.platform === 'meta_ads') {
+        throw new BadRequestException(
+          'Meta Ads channels cannot receive organic posts',
+        );
+      }
+      const mediaRule = MEDIA_REQUIRED_PLATFORMS[channel.platform];
+      if (mediaRule && !(dto.mediaItems && dto.mediaItems.length)) {
+        throw new BadRequestException(
+          `${channel.platform} needs mediaItems (image or video URL)`,
+        );
+      }
+      if (
+        mediaRule === 'video' &&
+        dto.mediaItems?.some((m) => m.type !== 'video')
+      ) {
+        throw new BadRequestException(
+          `${channel.platform} needs mediaItems with type=video`,
+        );
+      }
+    }
+
+    const gbpData = dto.gbp
+      ? {
+          ...(dto.gbp.topicType ? { topicType: dto.gbp.topicType } : {}),
+          ...(dto.gbp.callToAction
+            ? { callToAction: dto.gbp.callToAction }
+            : {}),
+          ...(dto.gbp.event ? { event: dto.gbp.event } : {}),
+          ...(dto.gbp.offer ? { offer: dto.gbp.offer } : {}),
+          ...(dto.gbp.languageCode
+            ? { languageCode: dto.gbp.languageCode }
+            : {}),
+        }
+      : undefined;
+
+    const platforms = channels.map((channel) => ({
+      platform: channel.providerPlatform,
+      accountId: channel.providerAccountId,
+      ...(channel.platform === 'google_business' && gbpData
+        ? { platformSpecificData: gbpData }
+        : {}),
+    }));
+
+    const body: Record<string, unknown> = {
+      profileId: profile.providerProfileId,
+      platforms,
+      ...(dto.content !== undefined ? { content: dto.content } : {}),
+      ...(dto.title !== undefined ? { title: dto.title } : {}),
+      ...(dto.mediaItems?.length
+        ? {
+            mediaItems: dto.mediaItems.map((m) => ({
+              type: m.type,
+              url: m.url,
+            })),
+          }
+        : {}),
+      ...(dto.isDraft ? { isDraft: true } : {}),
+      ...(publishNow ? { publishNow: true } : {}),
+      ...(!publishNow && dto.scheduledFor
+        ? { scheduledFor: dto.scheduledFor }
+        : {}),
+      ...(profile.timezone ? { timezone: profile.timezone } : {}),
+    };
+
+    const result = await this.zernio.createPost(body);
+    await this.audit(
+      user_id,
+      auditAction.CREATE,
+      `Social post created (${dto.isDraft ? 'draft' : publishNow ? 'now' : 'scheduled'})`,
+      {
+        postId: result.post?._id,
+        channelIds: channels.map((c) => c.id),
+        status: result.post?.status,
+      },
+    );
+    return {
+      success: true,
+      message: dto.isDraft
+        ? 'Draft saved'
+        : publishNow
+          ? 'Post published'
+          : 'Post scheduled',
+      data: result.post,
+    };
+  }
+
+  async listSocialPosts(
+    filter: {
+      profileId?: string;
+      channelId?: string;
+      status?: string;
+      page?: number;
+      limit?: number;
+      cursor?: string;
+      search?: string;
+      fromDate?: string;
+      toDate?: string;
+    },
+    scopeProfileId?: Types.ObjectId,
+  ) {
+    let profile: SocialProfileDocument | null = null;
+    if (scopeProfileId) {
+      profile = await this.findProfileOrFail(scopeProfileId.toString());
+    } else if (filter.profileId) {
+      profile = await this.findProfileOrFail(filter.profileId);
+    }
+
+    let accountId: string | undefined;
+    if (filter.channelId) {
+      const channel = await this.findChannelOrFail(filter.channelId);
+      if (scopeProfileId && !channel.profile.equals(scopeProfileId)) {
+        throw new NotFoundException('Channel not found');
+      }
+      if (profile && !channel.profile.equals(profile._id)) {
+        throw new BadRequestException(
+          'channelId does not belong to the given profileId',
+        );
+      }
+      if (!profile) {
+        profile = await this.findProfileOrFail(channel.profile.toString());
+      }
+      accountId = channel.providerAccountId;
+    }
+
+    if (!profile) {
+      throw new BadRequestException('profileId or channelId is required');
+    }
+
+    const result = await this.zernio.listPosts({
+      profileId: profile.providerProfileId,
+      ...(accountId ? { accountId } : {}),
+      ...(filter.status ? { status: filter.status } : {}),
+      ...(filter.page ? { page: Number(filter.page) } : {}),
+      ...(filter.limit ? { limit: Number(filter.limit) } : {}),
+      ...(filter.cursor ? { cursor: filter.cursor } : {}),
+      ...(filter.search ? { search: filter.search } : {}),
+      ...(filter.fromDate ? { fromDate: filter.fromDate } : {}),
+      ...(filter.toDate ? { toDate: filter.toDate } : {}),
+    });
+
+    return {
+      success: true,
+      data: result.posts || [],
+      pagination: result.pagination || null,
+    };
+  }
+
+  async getSocialPost(postId: string, scopeProfileId?: Types.ObjectId) {
+    const result = await this.zernio.getPost(postId);
+    await this.assertPostInScope(result.post, scopeProfileId);
+    return { success: true, data: result.post };
+  }
+
+  async deleteSocialPost(postId: string, user_id: string | null, scopeProfileId?: Types.ObjectId) {
+    const existing = await this.zernio.getPost(postId);
+    await this.assertPostInScope(existing.post, scopeProfileId);
+    const result = await this.zernio.deletePost(postId);
+    await this.audit(user_id, auditAction.DELETE, `Social post deleted`, {
+      postId,
+    });
+    return { success: true, message: 'Post deleted', data: result };
+  }
+
+  async getMediaPresign(dto: MediaPresignDto) {
+    const data = await this.zernio.getMediaPresignedUrl({
+      filename: dto.filename,
+      contentType: dto.contentType,
+      size: dto.size,
+    });
+    return {
+      success: true,
+      message:
+        'PUT the file bytes to uploadUrl, then use publicUrl in mediaItems',
+      data,
+    };
+  }
+
+  // ---------- Google Business reviews & analytics ----------
+
+  async listGbpReviews(
+    channelId: string,
+    query: { pageSize?: number; pageToken?: string; locationId?: string },
+    scopeProfileId?: Types.ObjectId,
+  ) {
+    const channel = await this.requireGbpChannel(channelId, scopeProfileId);
+    const data = await this.zernio.getGoogleBusinessReviews(
+      channel.providerAccountId,
+      {
+        pageSize: query.pageSize ? Number(query.pageSize) : undefined,
+        pageToken: query.pageToken,
+        locationId: query.locationId,
+      },
+    );
+    return { success: true, data };
+  }
+
+  async getGbpReview(
+    channelId: string,
+    reviewId: string,
+    query: { locationId?: string },
+    scopeProfileId?: Types.ObjectId,
+  ) {
+    const channel = await this.requireGbpChannel(channelId, scopeProfileId);
+    const data = await this.zernio.getGoogleBusinessReview(
+      channel.providerAccountId,
+      reviewId,
+      query,
+    );
+    return { success: true, data };
+  }
+
+  async replyGbpReview(
+    channelId: string,
+    reviewId: string,
+    dto: ReplyGbpReviewDto,
+    user_id: string | null,
+    scopeProfileId?: Types.ObjectId,
+  ) {
+    const channel = await this.requireGbpChannel(channelId, scopeProfileId);
+    const data = await this.zernio.replyToGoogleBusinessReview(
+      channel.providerAccountId,
+      reviewId,
+      dto.comment,
+    );
+    await this.audit(
+      user_id,
+      auditAction.UPDATE,
+      `Replied to Google review ${reviewId}`,
+      { channelId, reviewId },
+    );
+    return { success: true, message: 'Reply posted', data };
+  }
+
+  async deleteGbpReviewReply(
+    channelId: string,
+    reviewId: string,
+    user_id: string | null,
+    scopeProfileId?: Types.ObjectId,
+  ) {
+    const channel = await this.requireGbpChannel(channelId, scopeProfileId);
+    const data = await this.zernio.deleteGoogleBusinessReviewReply(
+      channel.providerAccountId,
+      reviewId,
+    );
+    await this.audit(
+      user_id,
+      auditAction.DELETE,
+      `Deleted Google review reply ${reviewId}`,
+      { channelId, reviewId },
+    );
+    return { success: true, message: 'Reply deleted', data };
+  }
+
+  async getGbpPerformance(
+    channelId: string,
+    query: { fromDate?: string; toDate?: string; metrics?: string },
+    scopeProfileId?: Types.ObjectId,
+  ) {
+    const channel = await this.requireGbpChannel(channelId, scopeProfileId);
+    const data = await this.zernio.getGoogleBusinessPerformance({
+      accountId: channel.providerAccountId,
+      fromDate: query.fromDate,
+      toDate: query.toDate,
+      metrics: query.metrics,
+    });
+    return { success: true, data };
+  }
+
+  async getGbpSearchKeywords(
+    channelId: string,
+    query: { startMonth?: string; endMonth?: string; pageToken?: string },
+    scopeProfileId?: Types.ObjectId,
+  ) {
+    const channel = await this.requireGbpChannel(channelId, scopeProfileId);
+    const data = await this.zernio.getGoogleBusinessSearchKeywords({
+      accountId: channel.providerAccountId,
+      startMonth: query.startMonth,
+      endMonth: query.endMonth,
+      pageToken: query.pageToken,
+    });
+    return { success: true, data };
+  }
+
   async disconnectChannel(
     id: string,
     user_id: string | null,
@@ -1066,6 +1379,67 @@ export class SocialService {
       throw new NotFoundException('Channel not found');
     }
     return channel;
+  }
+
+  private async loadPostChannels(channelIds: string[]) {
+    const unique = [...new Set(channelIds)];
+    const channels = await Promise.all(
+      unique.map((id) => this.findChannelOrFail(id)),
+    );
+    const profileKey = channels[0].profile.toString();
+    if (channels.some((c) => !c.profile.equals(channels[0].profile))) {
+      throw new BadRequestException(
+        'All channelIds must belong to the same social profile',
+      );
+    }
+    void profileKey;
+    return channels;
+  }
+
+  private async requireGbpChannel(
+    channelId: string,
+    scopeProfileId?: Types.ObjectId,
+  ) {
+    const channel = scopeProfileId
+      ? await this.assertChannelInProfile(channelId, scopeProfileId)
+      : await this.findChannelOrFail(channelId);
+    if (channel.platform !== 'google_business') {
+      throw new BadRequestException(
+        'Reviews and GBP analytics are only available on google_business channels',
+      );
+    }
+    if (channel.status === 'disconnected') {
+      throw new BadRequestException(
+        'Channel is disconnected — reconnect Google Business first',
+      );
+    }
+    return channel;
+  }
+
+  private async assertPostInScope(
+    post: { platforms?: Array<{ accountId?: string | { _id?: string } }> } | null | undefined,
+    scopeProfileId?: Types.ObjectId,
+  ) {
+    if (!post) {
+      throw new NotFoundException('Post not found');
+    }
+    if (!scopeProfileId) return;
+
+    const channels = await this.channelModel
+      .find({ profile: scopeProfileId })
+      .select('providerAccountId');
+    const allowed = new Set(channels.map((c) => c.providerAccountId));
+    const accountIds = (post.platforms || [])
+      .map((p) =>
+        typeof p.accountId === 'string'
+          ? p.accountId
+          : p.accountId?._id || '',
+      )
+      .filter(Boolean);
+
+    if (!accountIds.length || accountIds.some((id) => !allowed.has(id))) {
+      throw new NotFoundException('Post not found');
+    }
   }
 
   /** Admin actions only; customer-app actions pass null. */

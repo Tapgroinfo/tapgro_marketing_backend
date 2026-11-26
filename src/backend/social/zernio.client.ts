@@ -194,9 +194,145 @@ export class ZernioClient {
     );
   }
 
+  async listPosts(query?: Record<string, unknown>) {
+    return this.call<{
+      posts?: ZernioPost[];
+      pagination?: {
+        page?: number;
+        limit?: number;
+        total?: number;
+        nextCursor?: string | null;
+      };
+    }>('post.list', false, (sdk) =>
+      sdk.posts.listPosts({ query: query as never }),
+    );
+  }
+
+  async getPost(postId: string) {
+    return this.call<{ post: ZernioPost }>('post.get', false, (sdk) =>
+      sdk.posts.getPost({ path: { postId } }),
+    );
+  }
+
+  async deletePost(postId: string) {
+    return this.call('post.delete', true, (sdk) =>
+      sdk.posts.deletePost({ path: { postId } }),
+    );
+  }
+
+  // ---------- media ----------
+
+  async getMediaPresignedUrl(body: {
+    filename: string;
+    contentType: string;
+    size?: number;
+  }) {
+    return this.call<{
+      uploadUrl?: string;
+      publicUrl?: string;
+      key?: string;
+      expiresIn?: number;
+    }>('media.presign', true, (sdk) =>
+      sdk.media.getMediaPresignedUrl({ body: body as never }),
+    );
+  }
+
+  // ---------- Google Business ----------
+
+  async getGoogleBusinessReviews(
+    accountId: string,
+    query?: { locationId?: string; pageSize?: number; pageToken?: string },
+  ) {
+    return this.call<{
+      success?: boolean;
+      accountId?: string;
+      locationId?: string;
+      reviews?: Array<Record<string, unknown>>;
+      averageRating?: number;
+      totalReviewCount?: number;
+      nextPageToken?: string | null;
+    }>('gbp.reviews.list', false, (sdk) =>
+      sdk.accounts.getGoogleBusinessReviews({
+        path: { accountId },
+        query,
+      }),
+    );
+  }
+
+  async getGoogleBusinessReview(
+    accountId: string,
+    reviewId: string,
+    query?: { locationId?: string },
+  ) {
+    return this.call<{
+      success?: boolean;
+      accountId?: string;
+      locationId?: string;
+      review?: Record<string, unknown>;
+    }>('gbp.reviews.get', false, (sdk) =>
+      sdk.accounts.getGoogleBusinessReview({
+        path: { accountId, reviewId },
+        query,
+      }),
+    );
+  }
+
+  async replyToGoogleBusinessReview(
+    accountId: string,
+    reviewId: string,
+    comment: string,
+  ) {
+    return this.call<{
+      success?: boolean;
+      reviewId?: string;
+      platform?: string;
+    }>('gbp.reviews.reply', true, (sdk) =>
+      sdk.accounts.replyToGoogleBusinessReview({
+        path: { accountId, reviewId },
+        body: { comment },
+      }),
+    );
+  }
+
+  async deleteGoogleBusinessReviewReply(accountId: string, reviewId: string) {
+    return this.call<{
+      success?: boolean;
+      message?: string;
+      platform?: string;
+    }>('gbp.reviews.reply.delete', true, (sdk) =>
+      sdk.accounts.deleteGoogleBusinessReviewReply({
+        path: { accountId, reviewId },
+      }),
+    );
+  }
+
+  async getGoogleBusinessPerformance(query: {
+    accountId: string;
+    fromDate?: string;
+    toDate?: string;
+    metrics?: string;
+  }) {
+    return this.call<Record<string, unknown>>('gbp.performance', false, (sdk) =>
+      sdk.analytics.getGoogleBusinessPerformance({ query }),
+    );
+  }
+
+  async getGoogleBusinessSearchKeywords(query: {
+    accountId: string;
+    startMonth?: string;
+    endMonth?: string;
+    pageToken?: string;
+  }) {
+    return this.call<Record<string, unknown>>(
+      'gbp.searchKeywords',
+      false,
+      (sdk) => sdk.analytics.getGoogleBusinessSearchKeywords({ query }),
+    );
+  }
+
   /**
    * Raw SDK (settings API key). Prefer the methods above; use this for new
-   * posts / comments / inbox endpoints during phase 3.
+   * endpoints during later phases.
    */
   async getSdk(): Promise<Zernio> {
     return this.buildSdk();
