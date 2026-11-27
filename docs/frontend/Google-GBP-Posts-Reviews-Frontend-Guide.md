@@ -3,7 +3,9 @@
 **Audience:** Customer app + Manager panel frontend teams  
 **Related:** [Customer Social guide](./Customer-Social-Frontend-Guide.md) · [Manager Panel guide](./Manager-Panel-Frontend-Guide.md)
 
-This doc covers the **remaining Google-first features** (after connect): posts (publish / schedule), reviews (list / reply), and GBP analytics. All calls go through TapGro; Zernio is never called from the browser.
+This doc covers the **remaining Google-first features** (after connect): posts (publish / schedule), reviews (list / reply), and GBP analytics. All calls go through TapGro; the browser never talks to Zernio or Google directly.
+
+Backend provider is either Zernio or TapGro-own (`flowMode`) — see [Dual Social Flow](./Dual-Social-Flow-Frontend-Guide.md). API paths below are identical for both.
 
 | Surface | Base | Auth |
 |---------|------|------|

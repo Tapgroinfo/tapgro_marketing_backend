@@ -77,7 +77,20 @@ export const DEFAULT_PLATFORMS: Array<{
 export const SOCIAL_PROVIDERS = ['zernio', 'ayrshare'] as const;
 export type SocialProvider = (typeof SOCIAL_PROVIDERS)[number];
 
+/** Who talks to Meta/Google: Zernio (proxy) or TapGro-own (direct APIs). */
+export const SOCIAL_FLOW_MODES = ['zernio', 'tapgro'] as const;
+export type SocialFlowMode = (typeof SOCIAL_FLOW_MODES)[number];
+
+/** Platforms supported by TapGro-own Meta/Google OAuth in v1. */
+export const TAPGRO_OWN_PLATFORMS = [
+  'facebook',
+  'instagram',
+  'google_business',
+] as const;
+export type TapgroOwnPlatform = (typeof TAPGRO_OWN_PLATFORMS)[number];
+
 export const ZERNIO_DEFAULT_API_BASE = 'https://zernio.com/api/v1';
+export const META_DEFAULT_GRAPH_VERSION = 'v21.0';
 
 /** Our platform slug → Zernio platform value. Meta Ads uses the ads connect flow. */
 export const ZERNIO_PLATFORM_BY_SLUG: Record<string, string> = {

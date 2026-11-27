@@ -9,6 +9,8 @@ This doc covers the **complete phase-1 flow**: OTP login → Zernio profile (aut
 
 **Posts, Google reviews, and GBP analytics** are documented separately: [Google GBP Posts, Reviews & Analytics](./Google-GBP-Posts-Reviews-Frontend-Guide.md).
 
+Backend may use **Zernio** or **TapGro-own** Meta/Google APIs (`socialProvider.flowMode`). Customer API paths stay the same — see [Dual Social Flow](./Dual-Social-Flow-Frontend-Guide.md).
+
 ---
 
 ## 1. Big picture

@@ -30,6 +30,7 @@ import {
   ZERNIO_PLATFORM_BY_SLUG,
 } from '../../utils/platform.constants';
 import { ZernioAccountHealth, ZernioClient } from './zernio.client';
+import { SocialFlowFactory } from './providers/social-flow.factory';
 import {
   CreateSocialPostDto,
   CreateSocialProfileDto,
@@ -57,8 +58,10 @@ export type SyncSummary = {
 type CallbackQuery = {
   session?: string;
   accountId?: string;
+  code?: string;
   error?: string;
   error_message?: string;
+  error_description?: string;
 };
 
 @Injectable()
@@ -75,6 +78,7 @@ export class SocialService {
     @InjectModel(Platform.name) private readonly platformModel: Model<Platform>,
     @InjectModel(Customer.name) private readonly customerModel: Model<Customer>,
     private readonly zernio: ZernioClient,
+    private readonly flowFactory: SocialFlowFactory,
     private readonly settingsService: SettingsService,
     private readonly configService: ConfigService,
     private readonly globalService: GlobalService,
@@ -83,22 +87,44 @@ export class SocialService {
 
   // ================= provider =================
 
-  /** Validates the API key and returns what Zernio holds vs what we hold. */
+  /** Validates the active flow configuration. */
   async testProvider() {
     const config = await this.settingsService.getSocialProviderConfig();
+    const flowMode = await this.flowFactory.getGlobalFlowMode();
     const started = Date.now();
-    const [{ profiles }, accounts] = await Promise.all([
-      this.zernio.listProfiles(),
-      this.zernio.listAccounts(),
-    ]);
     const [localProfiles, localChannels] = await Promise.all([
       this.profileModel.countDocuments(),
       this.channelModel.countDocuments({ status: { $ne: 'disconnected' } }),
+    ]);
+
+    if (flowMode === 'tapgro') {
+      const metaOk = !!(config.meta?.appId && config.meta?.appSecret);
+      const googleOk = !!(config.google?.clientId && config.google?.clientSecret);
+      return {
+        success: metaOk || googleOk,
+        message: metaOk || googleOk
+          ? 'TapGro-own flow is configured'
+          : 'TapGro-own flow needs Meta and/or Google app credentials',
+        data: {
+          flowMode: 'tapgro',
+          responseMs: Date.now() - started,
+          callbackUrl: this.callbackUrlOrNull(),
+          metaConfigured: metaOk,
+          googleConfigured: googleOk,
+          local: { profiles: localProfiles, channels: localChannels },
+        },
+      };
+    }
+
+    const [{ profiles }, accounts] = await Promise.all([
+      this.zernio.listProfiles(),
+      this.zernio.listAccounts(),
     ]);
     return {
       success: true,
       message: 'Zernio API key is valid',
       data: {
+        flowMode: 'zernio',
         provider: 'zernio',
         apiBaseUrl: config.apiBaseUrl || 'default',
         responseMs: Date.now() - started,
@@ -126,13 +152,24 @@ export class SocialService {
     }
     const id = new Types.ObjectId();
     const timezone = this.normalizeTimezone(dto.timezone);
-    const zernio = await this.zernio.createProfile({
-      name: dto.name,
-      description: dto.description,
-      color: dto.color,
-      timezone: timezone || undefined,
-      externalId: id.toString(),
-    });
+    const flowMode = await this.flowFactory.getGlobalFlowMode();
+
+    let providerProfileId: string;
+    let provider: string;
+    if (flowMode === 'tapgro') {
+      provider = 'tapgro';
+      providerProfileId = `tapgro_${id.toString()}`;
+    } else {
+      provider = 'zernio';
+      const zernio = await this.zernio.createProfile({
+        name: dto.name,
+        description: dto.description,
+        color: dto.color,
+        timezone: timezone || undefined,
+        externalId: id.toString(),
+      });
+      providerProfileId = zernio.profile._id;
+    }
 
     const profile = await this.profileModel.create({
       _id: id,
@@ -143,8 +180,8 @@ export class SocialService {
       externalRef:
         dto.externalRef ||
         (linkedCustomerId ? `customer:${linkedCustomerId}` : ''),
-      provider: 'zernio',
-      providerProfileId: zernio.profile._id,
+      provider,
+      providerProfileId,
       ...(linkedCustomerId ? { customer: linkedCustomerId } : {}),
     });
     await this.audit(
@@ -190,7 +227,9 @@ export class SocialService {
     if (!includeDisconnected) query.status = { $ne: 'disconnected' };
     return this.channelModel
       .find(query)
-      .select('-providerAccountId')
+      .select(
+        '-providerAccountId -accessTokenEnc -refreshTokenEnc',
+      )
       .sort({ platform: 1, createdAt: 1 });
   }
 
@@ -217,10 +256,11 @@ export class SocialService {
         ? this.normalizeTimezone(dto.timezone)
         : undefined;
     if (
-      dto.name !== undefined ||
-      dto.description !== undefined ||
-      dto.color !== undefined ||
-      dto.timezone !== undefined
+      profile.provider === 'zernio' &&
+      (dto.name !== undefined ||
+        dto.description !== undefined ||
+        dto.color !== undefined ||
+        dto.timezone !== undefined)
     ) {
       await this.zernio.updateProfile(profile.providerProfileId, {
         name: dto.name,
@@ -312,7 +352,9 @@ export class SocialService {
       );
     }
     try {
-      await this.zernio.deleteProfile(profile.providerProfileId);
+      if (profile.provider === 'zernio') {
+        await this.zernio.deleteProfile(profile.providerProfileId);
+      }
     } catch (error) {
       if ((error as { status?: number }).status !== 404) throw error;
     }
@@ -383,7 +425,7 @@ export class SocialService {
 
   // ================= sync & health =================
 
-  /** Pull accounts + health from Zernio and upsert our channel rows. */
+  /** Pull accounts + health from the active flow and upsert channel rows. */
   async syncProfile(
     profileOrId: SocialProfileDocument | string,
   ): Promise<SyncSummary> {
@@ -391,6 +433,10 @@ export class SocialService {
       typeof profileOrId === 'string'
         ? await this.findProfileOrFail(profileOrId)
         : profileOrId;
+
+    if (profile.provider === 'tapgro') {
+      return this.syncTapgroProfile(profile);
+    }
 
     const accounts = await this.zernio.listAccounts(profile.providerProfileId);
     let health: ZernioAccountHealth[] = [];
@@ -425,6 +471,7 @@ export class SocialService {
         username: account.username || '',
         displayName: account.displayName || '',
         avatarUrl: account.profilePicture || '',
+        flowMode: 'zernio',
         ...this.healthFields(h, account.isActive !== false),
         ...(h ? { lastHealthAt: now } : {}),
       };
@@ -452,6 +499,7 @@ export class SocialService {
     const gone = await this.channelModel.updateMany(
       {
         profile: profile._id,
+        flowMode: { $ne: 'tapgro' },
         providerAccountId: { $nin: seen },
         status: { $ne: 'disconnected' },
       },
@@ -464,6 +512,62 @@ export class SocialService {
     );
     summary.disconnected = gone.modifiedCount;
 
+    profile.lastSyncedAt = now;
+    await profile.save();
+    return summary;
+  }
+
+  private async syncTapgroProfile(
+    profile: SocialProfileDocument,
+  ): Promise<SyncSummary> {
+    const channels = await this.channelModel
+      .find({
+        profile: profile._id,
+        flowMode: 'tapgro',
+        status: { $ne: 'disconnected' },
+      })
+      .select('+accessTokenEnc +refreshTokenEnc');
+    const summary: SyncSummary = {
+      total: channels.length,
+      added: 0,
+      updated: 0,
+      disconnected: 0,
+    };
+    const now = new Date();
+    const tapgro = this.flowFactory.getTapgro();
+    for (const channel of channels) {
+      try {
+        const health = await tapgro.channelHealth(channel);
+        channel.set({
+          ...this.healthFields(
+            {
+              accountId: health.accountId,
+              platform: channel.platform,
+              status: health.status,
+              canPost: health.canPost,
+              canFetchAnalytics: health.canFetchAnalytics,
+              needsReconnect: health.needsReconnect,
+              issues: health.issues,
+            },
+            true,
+          ),
+          lastHealthAt: now,
+        });
+        await channel.save();
+        summary.updated++;
+      } catch (error) {
+        channel.set({
+          status: 'needs_reconnect',
+          canPost: false,
+          issues: [
+            error instanceof Error ? error.message : 'Health check failed',
+          ],
+          lastHealthAt: now,
+        });
+        await channel.save();
+        summary.updated++;
+      }
+    }
     profile.lastSyncedAt = now;
     await profile.save();
     return summary;
@@ -523,13 +627,8 @@ export class SocialService {
         `Platform "${slug}" is not enabled. Activate it under Platforms first.`,
       );
     }
-    const providerPlatform = ZERNIO_PLATFORM_BY_SLUG[slug];
-    if (!providerPlatform) {
-      throw new BadRequestException(
-        `Platform "${slug}" is not supported by Zernio`,
-      );
-    }
 
+    const flowMode = await this.flowFactory.getGlobalFlowMode();
     const state = randomBytes(24).toString('hex');
     const redirectUrl = `${this.requireCallbackUrl()}?session=${state}`;
     const config = await this.settingsService.getSocialProviderConfig();
@@ -542,6 +641,27 @@ export class SocialService {
       customer: actor.customerId || null,
       expiresAt: new Date(Date.now() + CONNECT_SESSION_MINUTES * 60000),
     });
+
+    if (flowMode === 'tapgro') {
+      if (profile.provider !== 'tapgro') {
+        throw new BadRequestException(
+          'This profile was created under Zernio. Create a new profile while flowMode=tapgro, or switch flowMode back to zernio.',
+        );
+      }
+      // Meta/Google OAuth redirect_uri must not include ?session=; state carries it.
+      const oauthRedirect = this.requireCallbackUrl();
+      const authUrl = await this.flowFactory
+        .getTapgro()
+        .getConnectAuthUrl(slug, oauthRedirect, state);
+      return this.connectResponse(state, authUrl, session.expiresAt);
+    }
+
+    const providerPlatform = ZERNIO_PLATFORM_BY_SLUG[slug];
+    if (!providerPlatform) {
+      throw new BadRequestException(
+        `Platform "${slug}" is not supported by Zernio`,
+      );
+    }
 
     if (slug === 'meta_ads') {
       const res = await this.zernio.getMetaAdsConnectUrl({
@@ -577,9 +697,9 @@ export class SocialService {
   }
 
   /**
-   * Browser lands here after OAuth. Query params are NOT trusted: we re-read the
-   * profile's accounts from Zernio and only then mark the session.
-   * Returns where to redirect the browser (or null to show a plain page).
+   * Browser lands here after OAuth.
+   * Zernio: sync accounts from Zernio.
+   * TapGro-own: exchange `code` with Meta/Google and upsert channel tokens.
    */
   async completeConnect(query: CallbackQuery) {
     const session = query.session
@@ -609,9 +729,63 @@ export class SocialService {
     if (query.error) {
       session.status = 'failed';
       session.message =
-        query.error_message || this.describeConnectError(query.error);
+        query.error_message ||
+        query.error_description ||
+        this.describeConnectError(query.error);
       await session.save();
       return this.callbackResult(session, 'error', session.message);
+    }
+
+    const profile = await this.findProfileOrFail(session.profile.toString());
+
+    if (profile.provider === 'tapgro' || query.code) {
+      if (!query.code) {
+        session.status = 'failed';
+        session.message = 'OAuth code missing from Meta/Google callback';
+        await session.save();
+        return this.callbackResult(session, 'error', session.message);
+      }
+      try {
+        const redirectUri = this.requireCallbackUrl();
+        const accounts = await this.flowFactory.getTapgro().completeOAuth({
+          platform: session.platform,
+          code: query.code,
+          redirectUri,
+        });
+        const saved = await this.flowFactory
+          .getTapgro()
+          .applyConnectedAccounts(profile._id, accounts);
+        const channel = saved[0];
+        session.status = 'connected';
+        session.channel = channel._id;
+        session.message = `${channel.displayName || channel.username || channel.platform} connected`;
+        await session.save();
+        profile.lastSyncedAt = new Date();
+        await profile.save();
+        if (session.createdBy) {
+          await this.globalService.createAuditTrail(
+            {
+              updatedBy: session.createdBy.toString(),
+              action: auditAction.CREATE,
+              description: `Channel connected (TapGro): ${channel.platform}`,
+              auditType: auditType.SOCIAL_LOG,
+            },
+            channel,
+          );
+        }
+        return this.callbackResult(
+          session,
+          'success',
+          session.message,
+          channel.id,
+        );
+      } catch (error) {
+        session.status = 'failed';
+        session.message =
+          error instanceof Error ? error.message : String(error);
+        await session.save();
+        return this.callbackResult(session, 'error', session.message);
+      }
     }
 
     try {
@@ -707,8 +881,39 @@ export class SocialService {
   async testChannel(id: string, dto: TestChannelDto, user_id: string | null) {
     const channel = await this.findChannelOrFail(id);
     const profile = await this.findProfileOrFail(channel.profile.toString());
+    const channelFlow = this.flowFactory.resolveChannelFlowMode(channel);
 
     if (dto.mode === 'health') {
+      if (channelFlow === 'tapgro') {
+        const withTokens = await this.flowFactory
+          .getTapgro()
+          .findChannelWithTokens(id);
+        const h = await this.flowFactory.getTapgro().channelHealth(withTokens);
+        channel.set({
+          ...this.healthFields(
+            {
+              accountId: h.accountId,
+              platform: channel.platform,
+              status: h.status,
+              canPost: h.canPost,
+              canFetchAnalytics: h.canFetchAnalytics,
+              needsReconnect: h.needsReconnect,
+              issues: h.issues,
+            },
+            true,
+          ),
+          lastHealthAt: new Date(),
+        });
+        const ok = h.status === 'healthy';
+        return this.saveTest(channel, {
+          mode: 'health',
+          success: ok,
+          message: ok
+            ? 'Channel is healthy and can post'
+            : (h.issues || []).join('; ') || `Health status: ${h.status}`,
+        });
+      }
+
       const health = await this.zernio.accountsHealth(
         profile.providerProfileId,
       );
@@ -755,6 +960,39 @@ export class SocialService {
       throw new BadRequestException(
         `${channel.platform} needs mediaType=video`,
       );
+    }
+
+    if (channelFlow === 'tapgro') {
+      const withTokens = await this.flowFactory
+        .getTapgro()
+        .findChannelWithTokens(id);
+      const post = await this.flowFactory.getTapgro().createPost({
+        profileId: profile._id,
+        channels: [withTokens],
+        content: dto.content,
+        mediaItems: dto.mediaUrl
+          ? [{ type: dto.mediaType || 'image', url: dto.mediaUrl }]
+          : undefined,
+        publishNow: true,
+      });
+      const result = post.platforms?.[0];
+      const ok = result?.status === 'published';
+      await this.audit(
+        user_id,
+        auditAction.CREATE,
+        `Test post on ${channel.platform} (${channel.username})`,
+        { channel: channel.id, postId: post._id, status: post.status },
+      );
+      return this.saveTest(channel, {
+        mode: 'post',
+        success: ok,
+        message: ok
+          ? 'Test post published'
+          : result?.errorMessage ||
+            `Post status: ${result?.status || post.status}`,
+        postId: post._id,
+        postUrl: result?.platformPostUrl || '',
+      });
     }
 
     const { post } = await this.zernio.createPost({
@@ -845,6 +1083,16 @@ export class SocialService {
       }
     }
 
+    const flows = new Set(
+      channels.map((c) => this.flowFactory.resolveChannelFlowMode(c)),
+    );
+    if (flows.size > 1) {
+      throw new BadRequestException(
+        'Cannot mix Zernio and TapGro-own channels in one post',
+      );
+    }
+    const useTapgro = flows.has('tapgro');
+
     const gbpData = dto.gbp
       ? {
           ...(dto.gbp.topicType ? { topicType: dto.gbp.topicType } : {}),
@@ -858,6 +1106,40 @@ export class SocialService {
             : {}),
         }
       : undefined;
+
+    if (useTapgro) {
+      const withTokens = await Promise.all(
+        channels.map((c) =>
+          this.flowFactory.getTapgro().findChannelWithTokens(c.id),
+        ),
+      );
+      const post = await this.flowFactory.getTapgro().createPost({
+        profileId: profile._id,
+        channels: withTokens,
+        content: dto.content,
+        title: dto.title,
+        mediaItems: dto.mediaItems,
+        publishNow,
+        scheduledFor: dto.scheduledFor,
+        isDraft: dto.isDraft,
+        gbp: gbpData,
+      });
+      await this.audit(
+        user_id,
+        auditAction.CREATE,
+        `Social post created via TapGro (${dto.isDraft ? 'draft' : publishNow ? 'now' : 'scheduled'})`,
+        { postId: post._id, channelIds: channels.map((c) => c.id) },
+      );
+      return {
+        success: true,
+        message: dto.isDraft
+          ? 'Draft saved'
+          : publishNow
+            ? 'Post published'
+            : 'Post scheduled',
+        data: post,
+      };
+    }
 
     const platforms = channels.map((channel) => ({
       platform: channel.providerPlatform,
@@ -952,6 +1234,22 @@ export class SocialService {
       throw new BadRequestException('profileId or channelId is required');
     }
 
+    if (profile.provider === 'tapgro') {
+      const result = await this.flowFactory.getTapgro().listPosts({
+        profileId: profile._id,
+        channelId: filter.channelId,
+        status: filter.status,
+        page: filter.page,
+        limit: filter.limit,
+        search: filter.search,
+      });
+      return {
+        success: true,
+        data: result.posts,
+        pagination: result.pagination,
+      };
+    }
+
     const result = await this.zernio.listPosts({
       profileId: profile.providerProfileId,
       ...(accountId ? { accountId } : {}),
@@ -972,12 +1270,35 @@ export class SocialService {
   }
 
   async getSocialPost(postId: string, scopeProfileId?: Types.ObjectId) {
+    if (Types.ObjectId.isValid(postId)) {
+      try {
+        const local = await this.flowFactory
+          .getTapgro()
+          .getPost(postId, scopeProfileId);
+        return { success: true, data: local };
+      } catch {
+        // fall through to Zernio
+      }
+    }
     const result = await this.zernio.getPost(postId);
     await this.assertPostInScope(result.post, scopeProfileId);
     return { success: true, data: result.post };
   }
 
   async deleteSocialPost(postId: string, user_id: string | null, scopeProfileId?: Types.ObjectId) {
+    if (Types.ObjectId.isValid(postId)) {
+      try {
+        const result = await this.flowFactory
+          .getTapgro()
+          .deletePost(postId, scopeProfileId);
+        await this.audit(user_id, auditAction.DELETE, `Social post deleted`, {
+          postId,
+        });
+        return { success: true, message: 'Post deleted', data: result };
+      } catch {
+        // fall through to Zernio
+      }
+    }
     const existing = await this.zernio.getPost(postId);
     await this.assertPostInScope(existing.post, scopeProfileId);
     const result = await this.zernio.deletePost(postId);
@@ -988,6 +1309,12 @@ export class SocialService {
   }
 
   async getMediaPresign(dto: MediaPresignDto) {
+    const flowMode = await this.flowFactory.getGlobalFlowMode();
+    if (flowMode === 'tapgro') {
+      throw new BadRequestException(
+        'Media presign via Zernio is not available in TapGro-own mode. Upload with POST /api/backend/v1/upload (or customer upload) and pass the public HTTPS URL in mediaItems.',
+      );
+    }
     const data = await this.zernio.getMediaPresignedUrl({
       filename: dto.filename,
       contentType: dto.contentType,
@@ -1009,6 +1336,16 @@ export class SocialService {
     scopeProfileId?: Types.ObjectId,
   ) {
     const channel = await this.requireGbpChannel(channelId, scopeProfileId);
+    if (this.flowFactory.resolveChannelFlowMode(channel) === 'tapgro') {
+      const withTokens = await this.flowFactory
+        .getTapgro()
+        .findChannelWithTokens(channelId);
+      const data = await this.flowFactory.getTapgro().listReviews(withTokens, {
+        pageSize: query.pageSize ? Number(query.pageSize) : undefined,
+        pageToken: query.pageToken,
+      });
+      return { success: true, data };
+    }
     const data = await this.zernio.getGoogleBusinessReviews(
       channel.providerAccountId,
       {
@@ -1027,6 +1364,15 @@ export class SocialService {
     scopeProfileId?: Types.ObjectId,
   ) {
     const channel = await this.requireGbpChannel(channelId, scopeProfileId);
+    if (this.flowFactory.resolveChannelFlowMode(channel) === 'tapgro') {
+      const withTokens = await this.flowFactory
+        .getTapgro()
+        .findChannelWithTokens(channelId);
+      const data = await this.flowFactory
+        .getTapgro()
+        .getReview(withTokens, reviewId);
+      return { success: true, data };
+    }
     const data = await this.zernio.getGoogleBusinessReview(
       channel.providerAccountId,
       reviewId,
@@ -1043,11 +1389,21 @@ export class SocialService {
     scopeProfileId?: Types.ObjectId,
   ) {
     const channel = await this.requireGbpChannel(channelId, scopeProfileId);
-    const data = await this.zernio.replyToGoogleBusinessReview(
-      channel.providerAccountId,
-      reviewId,
-      dto.comment,
-    );
+    let data: unknown;
+    if (this.flowFactory.resolveChannelFlowMode(channel) === 'tapgro') {
+      const withTokens = await this.flowFactory
+        .getTapgro()
+        .findChannelWithTokens(channelId);
+      data = await this.flowFactory
+        .getTapgro()
+        .replyReview(withTokens, reviewId, dto.comment);
+    } else {
+      data = await this.zernio.replyToGoogleBusinessReview(
+        channel.providerAccountId,
+        reviewId,
+        dto.comment,
+      );
+    }
     await this.audit(
       user_id,
       auditAction.UPDATE,
@@ -1064,10 +1420,20 @@ export class SocialService {
     scopeProfileId?: Types.ObjectId,
   ) {
     const channel = await this.requireGbpChannel(channelId, scopeProfileId);
-    const data = await this.zernio.deleteGoogleBusinessReviewReply(
-      channel.providerAccountId,
-      reviewId,
-    );
+    let data: unknown;
+    if (this.flowFactory.resolveChannelFlowMode(channel) === 'tapgro') {
+      const withTokens = await this.flowFactory
+        .getTapgro()
+        .findChannelWithTokens(channelId);
+      data = await this.flowFactory
+        .getTapgro()
+        .deleteReviewReply(withTokens, reviewId);
+    } else {
+      data = await this.zernio.deleteGoogleBusinessReviewReply(
+        channel.providerAccountId,
+        reviewId,
+      );
+    }
     await this.audit(
       user_id,
       auditAction.DELETE,
@@ -1083,6 +1449,15 @@ export class SocialService {
     scopeProfileId?: Types.ObjectId,
   ) {
     const channel = await this.requireGbpChannel(channelId, scopeProfileId);
+    if (this.flowFactory.resolveChannelFlowMode(channel) === 'tapgro') {
+      const withTokens = await this.flowFactory
+        .getTapgro()
+        .findChannelWithTokens(channelId);
+      const data = await this.flowFactory
+        .getTapgro()
+        .getPerformance(withTokens, query);
+      return { success: true, data };
+    }
     const data = await this.zernio.getGoogleBusinessPerformance({
       accountId: channel.providerAccountId,
       fromDate: query.fromDate,
@@ -1098,6 +1473,15 @@ export class SocialService {
     scopeProfileId?: Types.ObjectId,
   ) {
     const channel = await this.requireGbpChannel(channelId, scopeProfileId);
+    if (this.flowFactory.resolveChannelFlowMode(channel) === 'tapgro') {
+      const withTokens = await this.flowFactory
+        .getTapgro()
+        .findChannelWithTokens(channelId);
+      const data = await this.flowFactory
+        .getTapgro()
+        .getSearchKeywords(withTokens, query);
+      return { success: true, data };
+    }
     const data = await this.zernio.getGoogleBusinessSearchKeywords({
       accountId: channel.providerAccountId,
       startMonth: query.startMonth,
@@ -1115,7 +1499,19 @@ export class SocialService {
     const channel = await this.findChannelOrFail(id);
     if (channel.status !== 'disconnected') {
       try {
-        await this.zernio.disconnectAccount(channel.providerAccountId);
+        if (this.flowFactory.resolveChannelFlowMode(channel) === 'tapgro') {
+          const withTokens = await this.flowFactory
+            .getTapgro()
+            .findChannelWithTokens(id);
+          await this.flowFactory.getTapgro().disconnectRemote(withTokens);
+          channel.set({
+            accessTokenEnc: '',
+            refreshTokenEnc: '',
+            tokenExpiresAt: null,
+          });
+        } else {
+          await this.zernio.disconnectAccount(channel.providerAccountId);
+        }
       } catch (error) {
         const status =
           error instanceof HttpException

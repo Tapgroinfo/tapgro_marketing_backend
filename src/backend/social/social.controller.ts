@@ -468,15 +468,20 @@ export class SocialPublicController {
   async callback(
     @Res() res: Response,
     @Query('session') session?: string,
+    @Query('state') state?: string,
+    @Query('code') code?: string,
     @Query('accountId') accountId?: string,
     @Query('error') error?: string,
     @Query('error_message') error_message?: string,
+    @Query('error_description') error_description?: string,
   ) {
     const result = await this.socialService.completeConnect({
-      session,
+      session: session || state,
+      code,
       accountId,
       error,
       error_message,
+      error_description,
     });
     if (result.redirect) {
       return res.redirect(302, result.redirect);

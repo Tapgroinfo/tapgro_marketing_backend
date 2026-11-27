@@ -1,7 +1,11 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
 import { mongooseTransform } from '../../utils/mongoose-transform';
-import { SOCIAL_PROVIDERS } from '../../utils/platform.constants';
+import {
+  META_DEFAULT_GRAPH_VERSION,
+  SOCIAL_FLOW_MODES,
+  SOCIAL_PROVIDERS,
+} from '../../utils/platform.constants';
 
 export type SystemSettingsDocument = HydratedDocument<SystemSettings>;
 
@@ -82,7 +86,41 @@ export class LegalSettings {
   termsAndConditionsUpdatedAt: string;
 }
 
-/** Third-party social media API (Zernio / Ayrshare) used to reach platforms. */
+/** Meta Developer app credentials (TapGro-own Facebook / Instagram). */
+@Schema({ _id: false })
+export class SocialMetaAppSettings {
+  @Prop({ type: String, default: '' })
+  appId: string;
+
+  @Prop({ type: String, default: '' })
+  appSecret: string;
+
+  @Prop({ type: String, default: META_DEFAULT_GRAPH_VERSION })
+  graphVersion: string;
+}
+export const SocialMetaAppSettingsSchema =
+  SchemaFactory.createForClass(SocialMetaAppSettings);
+
+/** Google Cloud OAuth client (TapGro-own Google Business Profile). */
+@Schema({ _id: false })
+export class SocialGoogleAppSettings {
+  @Prop({ type: String, default: '' })
+  clientId: string;
+
+  @Prop({ type: String, default: '' })
+  clientSecret: string;
+
+  /** Optional; defaults to {APP_BASE_URL}/api/public/v1/social/connect/callback */
+  @Prop({ type: String, default: '' })
+  redirectUri: string;
+}
+export const SocialGoogleAppSettingsSchema =
+  SchemaFactory.createForClass(SocialGoogleAppSettings);
+
+/**
+ * Social media integration settings.
+ * `provider` = Zernio product key; `flowMode` = who talks to Meta/Google.
+ */
 @Schema({ _id: false })
 export class SocialProviderSettings {
   @Prop({ type: Boolean, default: false })
@@ -90,6 +128,14 @@ export class SocialProviderSettings {
 
   @Prop({ type: String, enum: [...SOCIAL_PROVIDERS], default: 'zernio' })
   provider: string;
+
+  /** zernio = proxy via Zernio; tapgro = TapGro calls Meta/Google APIs directly. */
+  @Prop({
+    type: String,
+    enum: [...SOCIAL_FLOW_MODES],
+    default: 'zernio',
+  })
+  flowMode: string;
 
   @Prop({ type: String, default: '' })
   apiKey: string;
@@ -115,6 +161,12 @@ export class SocialProviderSettings {
 
   @Prop({ type: String, default: '' })
   logoUrl: string;
+
+  @Prop({ type: SocialMetaAppSettingsSchema, default: () => ({}) })
+  meta: SocialMetaAppSettings;
+
+  @Prop({ type: SocialGoogleAppSettingsSchema, default: () => ({}) })
+  google: SocialGoogleAppSettings;
 }
 
 /** SMS gateway (SmartPing-style HTTP GET with DLT ids). */

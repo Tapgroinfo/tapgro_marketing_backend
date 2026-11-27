@@ -5,6 +5,8 @@ import {
   SocialChannelSchema,
   SocialConnectSession,
   SocialConnectSessionSchema,
+  SocialPost,
+  SocialPostSchema,
   SocialProfile,
   SocialProfileSchema,
 } from '../../db/schemas/social.schema';
@@ -19,6 +21,11 @@ import { SocialController, SocialPublicController } from './social.controller';
 import { WebhookController } from './webhook.controller';
 import { SocialService } from './social.service';
 import { ZernioClient } from './zernio.client';
+import { MetaClient } from './providers/meta.client';
+import { GoogleClient } from './providers/google.client';
+import { TapgroFlowService } from './providers/tapgro.flow';
+import { SocialFlowFactory } from './providers/social-flow.factory';
+import { SocialTokenCrypto } from './providers/token-crypto';
 
 @Module({
   imports: [
@@ -26,6 +33,7 @@ import { ZernioClient } from './zernio.client';
       { name: SocialProfile.name, schema: SocialProfileSchema },
       { name: SocialChannel.name, schema: SocialChannelSchema },
       { name: SocialConnectSession.name, schema: SocialConnectSessionSchema },
+      { name: SocialPost.name, schema: SocialPostSchema },
       { name: Platform.name, schema: PlatformSchema },
       { name: Customer.name, schema: CustomerSchema },
     ]),
@@ -33,7 +41,15 @@ import { ZernioClient } from './zernio.client';
     LeadModule,
   ],
   controllers: [SocialController, SocialPublicController, WebhookController],
-  providers: [SocialService, ZernioClient],
+  providers: [
+    SocialService,
+    ZernioClient,
+    MetaClient,
+    GoogleClient,
+    TapgroFlowService,
+    SocialFlowFactory,
+    SocialTokenCrypto,
+  ],
   exports: [SocialService, ZernioClient],
 })
 export class SocialModule {}

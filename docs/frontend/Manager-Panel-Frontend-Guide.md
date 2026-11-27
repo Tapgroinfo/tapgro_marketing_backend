@@ -12,6 +12,8 @@ This doc is the complete manager-panel flow for phase 1: login → Zernio settin
 
 **Posts, Google reviews, and GBP analytics (admin APIs):** [Google GBP Posts, Reviews & Analytics](./Google-GBP-Posts-Reviews-Frontend-Guide.md).
 
+**Zernio vs TapGro-own (flowMode + Meta/Google credentials):** [Dual Social Flow](./Dual-Social-Flow-Frontend-Guide.md).
+
 ---
 
 ## 1. Panel map (screens to build)
@@ -78,8 +80,10 @@ Partial update example:
 | Field | Panel UI |
 |-------|----------|
 | `enabled` | Toggle |
+| `flowMode` | Radio: `zernio` \| `tapgro` (TapGro-own Meta/Google) |
 | `apiKey` | Password input; API returns masked — send `********` or omit to keep |
 | `webhookSecret` | Same |
+| `meta` / `google` | App credentials when using TapGro-own — see [Dual Social Flow](./Dual-Social-Flow-Frontend-Guide.md) |
 | `panelRedirectUrl` | **Must** be your admin OAuth return route |
 | `customerRedirectUrl` | Customer app deep link / web route |
 | `brandName` / `logoUrl` | Optional Zernio welcome screen |

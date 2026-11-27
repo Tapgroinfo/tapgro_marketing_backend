@@ -28,6 +28,12 @@ const SECRET_FIELDS: Partial<Record<Section, string[]>> = {
   whatsapp: ['apiKey'],
 };
 
+/** Nested secrets under socialProvider.meta / socialProvider.google */
+const NESTED_SOCIAL_SECRETS: Array<{ nest: string; field: string }> = [
+  { nest: 'meta', field: 'appSecret' },
+  { nest: 'google', field: 'clientSecret' },
+];
+
 const SECTIONS: Section[] = [
   'company',
   'email',
@@ -81,6 +87,23 @@ export class SettingsService {
       for (const field of SECRET_FIELDS[section] || []) {
         if (this.isMaskedSecret(incoming[field] as string | undefined)) {
           next[field] = current[field] || '';
+        }
+      }
+      if (section === 'socialProvider') {
+        for (const { nest, field } of NESTED_SOCIAL_SECRETS) {
+          const incomingNest = incoming[nest] as
+            | Record<string, unknown>
+            | undefined;
+          if (!incomingNest) continue;
+          const currentNest =
+            (current[nest] as Record<string, unknown> | undefined) || {};
+          const mergedNest = { ...currentNest, ...incomingNest };
+          if (
+            this.isMaskedSecret(incomingNest[field] as string | undefined)
+          ) {
+            mergedNest[field] = currentNest[field] || '';
+          }
+          next[nest] = mergedNest;
         }
       }
       doc.set(section, next);
@@ -219,6 +242,17 @@ export class SettingsService {
       const value = { ...(plain[section] || {}) };
       for (const field of SECRET_FIELDS[section] || []) {
         value[field] = this.maskSecret(value[field] as string | undefined);
+      }
+      if (section === 'socialProvider') {
+        for (const { nest, field } of NESTED_SOCIAL_SECRETS) {
+          const nested = {
+            ...((value[nest] as Record<string, unknown> | undefined) || {}),
+          };
+          nested[field] = this.maskSecret(
+            nested[field] as string | undefined,
+          );
+          value[nest] = nested;
+        }
       }
       data[section] = value;
     }
