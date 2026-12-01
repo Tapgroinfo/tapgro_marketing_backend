@@ -19,7 +19,9 @@ import { SettingsModule } from '../settings/settings.module';
 import { LeadModule } from '../lead/lead.module';
 import { SocialController, SocialPublicController } from './social.controller';
 import { WebhookController } from './webhook.controller';
+import { AdsController } from './ads.controller';
 import { SocialService } from './social.service';
+import { AdsService } from './ads.service';
 import { ZernioClient } from './zernio.client';
 import { MetaClient } from './providers/meta.client';
 import { GoogleClient } from './providers/google.client';
@@ -40,9 +42,15 @@ import { SocialTokenCrypto } from './providers/token-crypto';
     SettingsModule,
     LeadModule,
   ],
-  controllers: [SocialController, SocialPublicController, WebhookController],
+  controllers: [
+    SocialController,
+    SocialPublicController,
+    WebhookController,
+    AdsController,
+  ],
   providers: [
     SocialService,
+    AdsService,
     ZernioClient,
     MetaClient,
     GoogleClient,
@@ -50,6 +58,6 @@ import { SocialTokenCrypto } from './providers/token-crypto';
     SocialFlowFactory,
     SocialTokenCrypto,
   ],
-  exports: [SocialService, ZernioClient],
+  exports: [SocialService, AdsService, ZernioClient],
 })
 export class SocialModule {}

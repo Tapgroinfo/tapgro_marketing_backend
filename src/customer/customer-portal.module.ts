@@ -19,6 +19,7 @@ import { DEFAULT_CUSTOMER_ACCESS_EXPIRES_IN } from './auth/customer-auth.constan
 import { CustomerProfileController } from './app/customer-profile.controller';
 import { CustomerSocialController } from './app/customer-social.controller';
 import { CustomerLeadController } from './app/customer-lead.controller';
+import { CustomerAdsController } from './app/customer-ads.controller';
 
 @Module({
   imports: [
@@ -55,6 +56,7 @@ import { CustomerLeadController } from './app/customer-lead.controller';
     CustomerProfileController,
     CustomerSocialController,
     CustomerLeadController,
+    CustomerAdsController,
   ],
   providers: [CustomerAuthService, CustomerJwtStrategy],
 })

@@ -393,6 +393,101 @@ export class ZernioClient {
     );
   }
 
+  // ---------- Meta Ads (via Zernio adcampaigns) ----------
+
+  async listAdCampaigns(query?: Record<string, unknown>) {
+    return this.call<Record<string, unknown>>('ads.campaigns.list', false, (sdk) =>
+      sdk.adcampaigns.listAdCampaigns({ query: query as never }),
+    );
+  }
+
+  async createAdCampaign(body: Record<string, unknown>) {
+    return this.call<Record<string, unknown>>('ads.campaigns.create', true, (sdk) =>
+      sdk.adcampaigns.createAdCampaign({ body: body as never }),
+    );
+  }
+
+  async getAdCampaignDetails(campaignId: string, query?: Record<string, unknown>) {
+    return this.call<Record<string, unknown>>('ads.campaigns.get', false, (sdk) =>
+      sdk.adcampaigns.getAdCampaignDetails({
+        path: { campaignId },
+        query: query as never,
+      }),
+    );
+  }
+
+  async updateAdCampaignStatus(
+    campaignId: string,
+    body: Record<string, unknown>,
+  ) {
+    return this.call<Record<string, unknown>>(
+      'ads.campaigns.status',
+      true,
+      (sdk) =>
+        sdk.adcampaigns.updateAdCampaignStatus({
+          path: { campaignId },
+          body: body as never,
+        }),
+    );
+  }
+
+  async listAds(query?: Record<string, unknown>) {
+    return this.call<Record<string, unknown>>('ads.list', false, (sdk) =>
+      sdk.adcampaigns.listAds({ query: query as never }),
+    );
+  }
+
+  async getAd(adId: string, query?: Record<string, unknown>) {
+    return this.call<Record<string, unknown>>('ads.get', false, (sdk) =>
+      sdk.adcampaigns.getAd({
+        path: { adId },
+        query: query as never,
+      }),
+    );
+  }
+
+  async getAdReview(adId: string, query?: Record<string, unknown>) {
+    return this.call<Record<string, unknown>>('ads.review', false, (sdk) =>
+      sdk.adcampaigns.getAdReview({
+        path: { adId },
+        query: query as never,
+      }),
+    );
+  }
+
+  async getAdAnalytics(adId: string, query?: Record<string, unknown>) {
+    return this.call<Record<string, unknown>>('ads.analytics', false, (sdk) =>
+      sdk.adinsights.getAdAnalytics({
+        path: { adId },
+        query: query as never,
+      }),
+    );
+  }
+
+  async updateAdStatus(adId: string, status: 'active' | 'paused') {
+    return this.call<Record<string, unknown>>('ads.status', true, (sdk) =>
+      sdk.adcampaigns.updateAdStatus({
+        path: { adId },
+        body: { status },
+      }),
+    );
+  }
+
+  async boostPost(body: Record<string, unknown>) {
+    return this.call<Record<string, unknown>>('ads.boost', true, (sdk) =>
+      sdk.adcampaigns.boostPost({ body: body as never }),
+    );
+  }
+
+  async listAdsByPerformance(query: Record<string, unknown>) {
+    return this.call<Record<string, unknown>>(
+      'ads.performance',
+      false,
+      (sdk) =>
+        sdk.adcampaigns.listAdsByPerformance({ query: query as never }),
+    );
+  }
+
   /**
    * Raw SDK (settings API key). Prefer the methods above; use this for new
    * endpoints during later phases.
