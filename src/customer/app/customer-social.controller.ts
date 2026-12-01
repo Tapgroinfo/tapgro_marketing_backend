@@ -26,6 +26,7 @@ import {
   CreateSocialPostDto,
   MediaPresignDto,
   ReplyGbpReviewDto,
+  SuggestReviewReplyDto,
   TestChannelDto,
 } from '../../backend/social/dto/social.dto';
 import { CurrentCustomer, CustomerJwtGuard } from '../auth/customer-auth.guard';
@@ -294,6 +295,16 @@ export class CustomerSocialController {
     );
   }
 
+  @Get('channels/:id/reviews/summary')
+  @ApiOperation({ summary: 'My Google reviews summary (stars, unanswered)' })
+  async reviewsSummary(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Param('id') id: string,
+  ) {
+    const profile = await this.requireProfile(customer);
+    return this.socialService.getReviewsSummary(id, profile._id);
+  }
+
   @Get('channels/:id/reviews/:reviewId')
   @ApiOperation({ summary: 'Get one Google Business review' })
   @ApiQuery({ name: 'locationId', required: false })
@@ -308,6 +319,39 @@ export class CustomerSocialController {
       id,
       reviewId,
       { locationId },
+      profile._id,
+    );
+  }
+
+  @Post('channels/:id/reviews/suggest-replies')
+  @ApiOperation({ summary: 'Suggested replies from rating/text' })
+  async suggestRepliesFree(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Param('id') id: string,
+    @Body() dto: SuggestReviewReplyDto,
+  ) {
+    const profile = await this.requireProfile(customer);
+    return this.socialService.suggestReviewReplies(
+      id,
+      undefined,
+      dto,
+      profile._id,
+    );
+  }
+
+  @Post('channels/:id/reviews/:reviewId/suggest-replies')
+  @ApiOperation({ summary: 'Suggested replies for a Google review' })
+  async suggestReplies(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Param('id') id: string,
+    @Param('reviewId') reviewId: string,
+    @Body() dto: SuggestReviewReplyDto,
+  ) {
+    const profile = await this.requireProfile(customer);
+    return this.socialService.suggestReviewReplies(
+      id,
+      reviewId,
+      dto,
       profile._id,
     );
   }
@@ -382,6 +426,80 @@ export class CustomerSocialController {
     return this.socialService.getGbpSearchKeywords(
       id,
       { startMonth, endMonth, pageToken },
+      profile._id,
+    );
+  }
+
+  @Get('channels/:id')
+  @ApiOperation({ summary: 'Get one of my channels' })
+  async getChannel(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Param('id') id: string,
+  ) {
+    const channel = await this.assertMine(customer, id);
+    return { success: true, data: channel };
+  }
+
+  @Get('channels/:id/analytics')
+  @ApiOperation({
+    summary: 'My channel analytics (Facebook, Instagram, or Google)',
+  })
+  @ApiQuery({ name: 'fromDate', required: false })
+  @ApiQuery({ name: 'toDate', required: false })
+  @ApiQuery({ name: 'metrics', required: false })
+  async channelAnalytics(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Param('id') id: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+    @Query('metrics') metrics?: string,
+  ) {
+    const profile = await this.requireProfile(customer);
+    return this.socialService.getChannelAnalytics(
+      id,
+      { fromDate, toDate, metrics },
+      profile._id,
+    );
+  }
+
+  @Get('channels/:id/best-times')
+  @ApiOperation({ summary: 'Best times to post on my channel' })
+  async bestTimes(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Param('id') id: string,
+  ) {
+    const profile = await this.requireProfile(customer);
+    return this.socialService.getBestTimes(id, profile._id);
+  }
+
+  @Get('channels/:id/recommendations')
+  @ApiOperation({
+    summary: 'Recommendations for my channel (health, reviews, content)',
+  })
+  async recommendations(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Param('id') id: string,
+  ) {
+    const profile = await this.requireProfile(customer);
+    return this.socialService.getChannelRecommendations(id, profile._id);
+  }
+
+  @Get('analytics/dashboard')
+  @ApiOperation({ summary: 'My social analytics dashboard' })
+  @ApiQuery({ name: 'fromDate', required: false })
+  @ApiQuery({ name: 'toDate', required: false })
+  @ApiQuery({ name: 'platform', required: false })
+  @ApiQuery({ name: 'recentPosts', required: false, type: Number })
+  async analyticsDashboard(
+    @CurrentCustomer() customer: CustomerDocument,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+    @Query('platform') platform?: string,
+    @Query('recentPosts') recentPosts?: number,
+  ) {
+    const profile = await this.requireProfile(customer);
+    return this.socialService.getAnalyticsDashboard(
+      { fromDate, toDate, platform, recentPosts },
       profile._id,
     );
   }

@@ -33,6 +33,7 @@ import {
   CreateSocialProfileDto,
   MediaPresignDto,
   ReplyGbpReviewDto,
+  SuggestReviewReplyDto,
   TestChannelDto,
   UpdateSocialProfileDto,
 } from './dto/social.dto';
@@ -371,6 +372,15 @@ export class SocialController {
   }
 
   @RequirePermissions('read:channel')
+  @Get('channel/:id/reviews/summary')
+  @ApiOperation({
+    summary: 'Google reviews summary (stars, unanswered count)',
+  })
+  reviewsSummaryInline(@Param('id') id: string) {
+    return this.socialService.getReviewsSummary(id);
+  }
+
+  @RequirePermissions('read:channel')
   @Get('channel/:id/reviews/:reviewId')
   @ApiOperation({ summary: 'Get one Google Business review' })
   @ApiQuery({ name: 'locationId', required: false })
@@ -453,6 +463,98 @@ export class SocialController {
       startMonth,
       endMonth,
       pageToken,
+    });
+  }
+
+  // ---------- unified analytics / recommendations / review helpers ----------
+
+  @RequirePermissions('read:channel')
+  @Get('channel/:id/analytics')
+  @ApiOperation({
+    summary: 'Channel analytics (Facebook, Instagram, or Google)',
+    description:
+      'FB/IG → Meta insights. Google → GBP performance. Same shape for Zernio and TapGro-own.',
+  })
+  @ApiQuery({ name: 'fromDate', required: false })
+  @ApiQuery({ name: 'toDate', required: false })
+  @ApiQuery({ name: 'metrics', required: false })
+  channelAnalytics(
+    @Param('id') id: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+    @Query('metrics') metrics?: string,
+  ) {
+    return this.socialService.getChannelAnalytics(id, {
+      fromDate,
+      toDate,
+      metrics,
+    });
+  }
+
+  @RequirePermissions('read:channel')
+  @Get('channel/:id/best-times')
+  @ApiOperation({ summary: 'Best times to post for this channel' })
+  bestTimes(@Param('id') id: string) {
+    return this.socialService.getBestTimes(id);
+  }
+
+  @RequirePermissions('read:channel')
+  @Get('channel/:id/recommendations')
+  @ApiOperation({
+    summary: 'Actionable recommendations (health, reviews, content)',
+  })
+  recommendations(@Param('id') id: string) {
+    return this.socialService.getChannelRecommendations(id);
+  }
+
+  @RequirePermissions('read:channel')
+  @Post('channel/:id/reviews/suggest-replies')
+  @ApiOperation({
+    summary: 'Suggested replies from rating/text (no review id)',
+  })
+  suggestRepliesFree(
+    @Param('id') id: string,
+    @Body() dto: SuggestReviewReplyDto,
+  ) {
+    return this.socialService.suggestReviewReplies(id, undefined, dto);
+  }
+
+  @RequirePermissions('read:channel')
+  @Post('channel/:id/reviews/:reviewId/suggest-replies')
+  @ApiOperation({
+    summary: 'Suggested replies for a Google review',
+    description:
+      'Returns ready-to-edit reply templates from rating / review text.',
+  })
+  suggestReplies(
+    @Param('id') id: string,
+    @Param('reviewId') reviewId: string,
+    @Body() dto: SuggestReviewReplyDto,
+  ) {
+    return this.socialService.suggestReviewReplies(id, reviewId, dto);
+  }
+
+  @RequirePermissions('read:channel')
+  @Get('analytics/dashboard')
+  @ApiOperation({ summary: 'Profile analytics dashboard rollup' })
+  @ApiQuery({ name: 'profileId', required: true })
+  @ApiQuery({ name: 'fromDate', required: false })
+  @ApiQuery({ name: 'toDate', required: false })
+  @ApiQuery({ name: 'platform', required: false })
+  @ApiQuery({ name: 'recentPosts', required: false, type: Number })
+  analyticsDashboard(
+    @Query('profileId') profileId: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+    @Query('platform') platform?: string,
+    @Query('recentPosts') recentPosts?: number,
+  ) {
+    return this.socialService.getAnalyticsDashboard({
+      profileId,
+      fromDate,
+      toDate,
+      platform,
+      recentPosts,
     });
   }
 }

@@ -36,6 +36,7 @@ import {
   CreateSocialProfileDto,
   MediaPresignDto,
   ReplyGbpReviewDto,
+  SuggestReviewReplyDto,
   TestChannelDto,
   UpdateSocialProfileDto,
 } from './dto/social.dto';
@@ -1489,6 +1490,460 @@ export class SocialService {
       pageToken: query.pageToken,
     });
     return { success: true, data };
+  }
+
+  // ---------- unified analytics, recommendations, review helpers ----------
+
+  /**
+   * Platform-aware analytics:
+   * - google_business → GBP performance
+   * - facebook / instagram → page / IG insights
+   */
+  async getChannelAnalytics(
+    channelId: string,
+    query: { fromDate?: string; toDate?: string; metrics?: string },
+    scopeProfileId?: Types.ObjectId,
+  ) {
+    const channel = scopeProfileId
+      ? await this.assertChannelInProfile(channelId, scopeProfileId)
+      : await this.findChannelOrFail(channelId);
+    if (channel.status === 'disconnected') {
+      throw new BadRequestException('Channel is disconnected — reconnect first');
+    }
+
+    const flow = this.flowFactory.resolveChannelFlowMode(channel);
+
+    if (channel.platform === 'google_business') {
+      const perf = await this.getGbpPerformance(
+        channelId,
+        query,
+        scopeProfileId,
+      );
+      return {
+        success: true,
+        data: {
+          platform: 'google_business',
+          kind: 'gbp_performance',
+          metrics: perf.data,
+        },
+      };
+    }
+
+    if (channel.platform === 'facebook' || channel.platform === 'instagram') {
+      if (flow === 'tapgro') {
+        const withTokens = await this.flowFactory
+          .getTapgro()
+          .findChannelWithTokens(channelId);
+        const raw = await this.flowFactory
+          .getTapgro()
+          .getMetaInsights(withTokens, query);
+        return {
+          success: true,
+          data: {
+            platform: channel.platform,
+            kind: 'meta_insights',
+            insights: raw,
+          },
+        };
+      }
+      const raw =
+        channel.platform === 'facebook'
+          ? await this.zernio.getFacebookPageInsights({
+              accountId: channel.providerAccountId,
+              fromDate: query.fromDate,
+              toDate: query.toDate,
+              metrics: query.metrics,
+            })
+          : await this.zernio.getInstagramAccountInsights({
+              accountId: channel.providerAccountId,
+              fromDate: query.fromDate,
+              toDate: query.toDate,
+              metrics: query.metrics,
+            });
+      return {
+        success: true,
+        data: {
+          platform: channel.platform,
+          kind: 'meta_insights',
+          insights: raw,
+        },
+      };
+    }
+
+    throw new BadRequestException(
+      `Analytics not available for platform "${channel.platform}"`,
+    );
+  }
+
+  async getBestTimes(
+    channelId: string,
+    scopeProfileId?: Types.ObjectId,
+  ) {
+    const channel = scopeProfileId
+      ? await this.assertChannelInProfile(channelId, scopeProfileId)
+      : await this.findChannelOrFail(channelId);
+    const profile = await this.findProfileOrFail(channel.profile.toString());
+    const flow = this.flowFactory.resolveChannelFlowMode(channel);
+
+    if (flow === 'zernio' && profile.provider === 'zernio') {
+      const data = await this.zernio.getBestTimeToPost({
+        accountId: channel.providerAccountId,
+        platform: channel.providerPlatform || undefined,
+        profileId: profile.providerProfileId,
+      });
+      return { success: true, data: { source: 'zernio', ...data } };
+    }
+
+    // TapGro-own / fallback heuristics (salon-friendly India evening peaks)
+    const slots = [
+      { day_of_week: 1, hour: 11, label: 'Monday 11:00', score: 0.72 },
+      { day_of_week: 2, hour: 18, label: 'Tuesday 18:00', score: 0.8 },
+      { day_of_week: 3, hour: 18, label: 'Wednesday 18:00', score: 0.78 },
+      { day_of_week: 4, hour: 19, label: 'Thursday 19:00', score: 0.85 },
+      { day_of_week: 5, hour: 17, label: 'Friday 17:00', score: 0.9 },
+      { day_of_week: 6, hour: 12, label: 'Saturday 12:00', score: 0.88 },
+      { day_of_week: 0, hour: 11, label: 'Sunday 11:00', score: 0.75 },
+    ];
+    return {
+      success: true,
+      data: {
+        source: 'tapgro_heuristic',
+        platform: channel.platform,
+        timezone: profile.timezone || 'Asia/Kolkata',
+        slots,
+        tip: 'Post when your customers browse — evenings and weekends often work best for salons.',
+      },
+    };
+  }
+
+  async getAnalyticsDashboard(
+    query: {
+      fromDate?: string;
+      toDate?: string;
+      profileId?: string;
+      platform?: string;
+      recentPosts?: number;
+    },
+    scopeProfileId?: Types.ObjectId,
+  ) {
+    const profileId = scopeProfileId?.toString() || query.profileId;
+    if (!profileId) {
+      throw new BadRequestException('profileId is required');
+    }
+    const profile = await this.findProfileOrFail(profileId);
+    const toDate = query.toDate || new Date().toISOString().slice(0, 10);
+    const fromDate =
+      query.fromDate ||
+      new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+
+    if (profile.provider === 'zernio') {
+      const data = await this.zernio.getAnalyticsDashboard({
+        fromDate,
+        toDate,
+        profileId: profile.providerProfileId,
+        platform: query.platform || 'all',
+        recentPosts: query.recentPosts ? Number(query.recentPosts) : 5,
+        compare: 'previous_period',
+      });
+      return { success: true, data: { source: 'zernio', ...data } };
+    }
+
+    const channels = await this.channelModel.find({
+      profile: profile._id,
+      status: { $ne: 'disconnected' },
+    });
+    const byPlatform: Record<string, number> = {};
+    for (const c of channels) {
+      byPlatform[c.platform] = (byPlatform[c.platform] || 0) + 1;
+    }
+    return {
+      success: true,
+      data: {
+        source: 'tapgro',
+        fromDate,
+        toDate,
+        channelsConnected: channels.length,
+        byPlatform,
+        tip: 'Open each channel’s Analytics tab for Meta insights or Google performance.',
+      },
+    };
+  }
+
+  /** Star breakdown + unanswered count for GBP reviews. */
+  async getReviewsSummary(
+    channelId: string,
+    scopeProfileId?: Types.ObjectId,
+  ) {
+    const listed = await this.listGbpReviews(
+      channelId,
+      { pageSize: 50 },
+      scopeProfileId,
+    );
+    const payload = listed.data as {
+      reviews?: Array<{
+        rating?: number;
+        starRating?: string;
+        reviewReply?: unknown;
+      }>;
+      averageRating?: number;
+      totalReviewCount?: number;
+    };
+    const reviews = payload.reviews || [];
+    const stars: Record<string, number> = {
+      '1': 0,
+      '2': 0,
+      '3': 0,
+      '4': 0,
+      '5': 0,
+    };
+    let unanswered = 0;
+    for (const r of reviews) {
+      const rating =
+        r.rating ||
+        ({ ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5 }[
+          String(r.starRating || '') as 'ONE'
+        ] as number) ||
+        0;
+      if (rating >= 1 && rating <= 5) stars[String(rating)]++;
+      if (!r.reviewReply) unanswered++;
+    }
+    return {
+      success: true,
+      data: {
+        averageRating: payload.averageRating ?? null,
+        totalReviewCount: payload.totalReviewCount ?? reviews.length,
+        sampleSize: reviews.length,
+        unanswered,
+        answered: reviews.length - unanswered,
+        starDistribution: stars,
+      },
+    };
+  }
+
+  /** Templated reply suggestions for a Google review (works offline + with live review). */
+  async suggestReviewReplies(
+    channelId: string,
+    reviewId: string | undefined,
+    dto: SuggestReviewReplyDto,
+    scopeProfileId?: Types.ObjectId,
+  ) {
+    const channel = await this.requireGbpChannel(channelId, scopeProfileId);
+    let rating = dto.rating;
+    let reviewText = dto.reviewText || '';
+    let reviewerName = dto.reviewerName || 'there';
+
+    if (reviewId) {
+      const one = await this.getGbpReview(
+        channelId,
+        reviewId,
+        {},
+        scopeProfileId,
+      );
+      const review =
+        (one.data as { review?: Record<string, unknown> }).review ||
+        (one.data as { reviews?: Array<Record<string, unknown>> }).reviews?.[0];
+      if (review) {
+        rating =
+          rating ||
+          (typeof review.rating === 'number' ? review.rating : undefined) ||
+          ({ ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5 }[
+            String(review.starRating || '') as 'ONE'
+          ] as number);
+        reviewText =
+          reviewText ||
+          String(review.comment || (review as { text?: string }).text || '');
+        const reviewer = review.reviewer as
+          | { displayName?: string }
+          | undefined;
+        if (reviewer?.displayName) {
+          reviewerName = reviewer.displayName.split(' ')[0] || reviewerName;
+        }
+      }
+    }
+
+    const stars = Math.min(5, Math.max(1, Number(rating) || 3));
+    const business =
+      dto.businessName ||
+      channel.displayName ||
+      channel.username ||
+      'our salon';
+    const first = reviewerName;
+
+    const suggestions =
+      stars >= 5
+        ? [
+            `Thank you so much, ${first}! We're thrilled you enjoyed your visit to ${business}. Hope to see you again soon 💕`,
+            `Thanks ${first}! Your kind words mean a lot to the ${business} team. Can't wait to pamper you again!`,
+            `Grateful for your 5-star review, ${first}! Come back anytime — we'd love to take care of you again at ${business}.`,
+          ]
+        : stars === 4
+          ? [
+              `Thank you ${first}! We're glad you had a good experience at ${business}. If anything could have made it perfect, tell us — we always want to improve.`,
+              `Thanks for the lovely review, ${first}! We hope to earn that 5th star next time you visit ${business}.`,
+            ]
+          : stars === 3
+            ? [
+                `Thank you for the feedback, ${first}. We're sorry your visit to ${business} wasn't everything you hoped for — please message us so we can make it right.`,
+                `Hi ${first}, we appreciate your honesty. The ${business} team would love another chance to improve your experience.`,
+              ]
+            : [
+                `Hi ${first}, we're truly sorry your experience at ${business} fell short. Please contact us directly so we can resolve this for you.`,
+                `Thank you for sharing this, ${first}. This isn't the standard we aim for at ${business}. Reach out to us and we'll make it right.`,
+                `We're sorry, ${first}. Please give us a chance to fix this — message ${business} and we'll take care of you.`,
+              ];
+
+    return {
+      success: true,
+      data: {
+        channelId: channel.id,
+        reviewId: reviewId || null,
+        rating: stars,
+        suggestions: suggestions.map((text, i) => ({
+          id: `s${i + 1}`,
+          tone: stars >= 4 ? 'grateful' : stars === 3 ? 'balanced' : 'apology',
+          text,
+        })),
+        tip: 'Edit a suggestion before posting — personal replies convert better.',
+      },
+    };
+  }
+
+  /** Actionable recommendations for a channel (health, reviews, posting). */
+  async getChannelRecommendations(
+    channelId: string,
+    scopeProfileId?: Types.ObjectId,
+  ) {
+    const channel = scopeProfileId
+      ? await this.assertChannelInProfile(channelId, scopeProfileId)
+      : await this.findChannelOrFail(channelId);
+
+    type Rec = {
+      id: string;
+      priority: 'high' | 'medium' | 'low';
+      category: string;
+      title: string;
+      detail: string;
+      action?: string;
+    };
+    const recs: Rec[] = [];
+
+    if (channel.status === 'disconnected' || channel.status === 'needs_reconnect') {
+      recs.push({
+        id: 'reconnect',
+        priority: 'high',
+        category: 'health',
+        title: 'Reconnect this channel',
+        detail: 'Token expired or channel was disconnected. Connect again to post and sync analytics.',
+        action: 'connect',
+      });
+    } else if (channel.status === 'warning' || (channel.issues || []).length) {
+      recs.push({
+        id: 'fix-health',
+        priority: 'medium',
+        category: 'health',
+        title: 'Run a health check',
+        detail: (channel.issues || []).join('; ') || 'Channel reported a warning.',
+        action: 'test_health',
+      });
+    }
+
+    if (channel.platform === 'google_business' && channel.status === 'connected') {
+      try {
+        const summary = await this.getReviewsSummary(channelId, scopeProfileId);
+        const unanswered = (summary.data as { unanswered?: number }).unanswered || 0;
+        if (unanswered > 0) {
+          recs.push({
+            id: 'reply-reviews',
+            priority: unanswered >= 3 ? 'high' : 'medium',
+            category: 'reviews',
+            title: `Reply to ${unanswered} unanswered review${unanswered > 1 ? 's' : ''}`,
+            detail:
+              'Businesses that reply to reviews get more trust and better local ranking.',
+            action: 'open_reviews',
+          });
+        }
+        const avg = (summary.data as { averageRating?: number | null })
+          .averageRating;
+        if (avg != null && avg < 4) {
+          recs.push({
+            id: 'improve-rating',
+            priority: 'medium',
+            category: 'reviews',
+            title: 'Improve your Google rating',
+            detail: `Average rating is ${avg}. Ask happy clients for reviews and resolve low-star feedback quickly.`,
+            action: 'open_reviews',
+          });
+        }
+      } catch {
+        recs.push({
+          id: 'sync-reviews',
+          priority: 'low',
+          category: 'reviews',
+          title: 'Sync Google reviews',
+          detail: 'Could not load reviews yet — try again after reconnecting if this persists.',
+          action: 'open_reviews',
+        });
+      }
+      recs.push({
+        id: 'gbp-post',
+        priority: 'medium',
+        category: 'content',
+        title: 'Publish a Google update',
+        detail: 'Weekly Google posts keep your listing active in Search and Maps.',
+        action: 'compose_post',
+      });
+    }
+
+    if (
+      (channel.platform === 'facebook' || channel.platform === 'instagram') &&
+      channel.status === 'connected'
+    ) {
+      recs.push({
+        id: 'meta-post',
+        priority: 'medium',
+        category: 'content',
+        title:
+          channel.platform === 'instagram'
+            ? 'Share an Instagram post'
+            : 'Post on your Facebook Page',
+        detail:
+          channel.platform === 'instagram'
+            ? 'Instagram needs an image. Use best-time slots for better reach.'
+            : 'Page posts with a clear offer or booking CTA convert well for salons.',
+        action: 'compose_post',
+      });
+      recs.push({
+        id: 'meta-analytics',
+        priority: 'low',
+        category: 'analytics',
+        title: 'Check insights',
+        detail: 'Review reach and engagement for the last 30 days.',
+        action: 'open_analytics',
+      });
+    }
+
+    if (!recs.length) {
+      recs.push({
+        id: 'all-good',
+        priority: 'low',
+        category: 'general',
+        title: 'You are in good shape',
+        detail: 'Keep posting regularly and reply to new reviews within 24 hours.',
+      });
+    }
+
+    return {
+      success: true,
+      data: {
+        channelId: channel.id,
+        platform: channel.platform,
+        status: channel.status,
+        recommendations: recs.sort((a, b) => {
+          const order = { high: 0, medium: 1, low: 2 };
+          return order[a.priority] - order[b.priority];
+        }),
+      },
+    };
   }
 
   async disconnectChannel(

@@ -220,6 +220,60 @@ export class MetaClient {
     };
   }
 
+  async getFacebookPageInsights(opts: {
+    pageId: string;
+    pageAccessToken: string;
+    fromDate?: string;
+    toDate?: string;
+    metrics?: string;
+  }) {
+    const version = await this.graphVersion();
+    const until = opts.toDate || new Date().toISOString().slice(0, 10);
+    const since =
+      opts.fromDate ||
+      new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+    const metric =
+      opts.metrics ||
+      'page_media_view,page_post_engagements,page_follows,page_fan_adds,page_fan_removes';
+    return this.getJson<Record<string, unknown>>(
+      `https://graph.facebook.com/${version}/${opts.pageId}/insights`,
+      {
+        access_token: opts.pageAccessToken,
+        metric,
+        period: 'day',
+        since,
+        until,
+      },
+    );
+  }
+
+  async getInstagramInsights(opts: {
+    igUserId: string;
+    pageAccessToken: string;
+    fromDate?: string;
+    toDate?: string;
+    metrics?: string;
+  }) {
+    const version = await this.graphVersion();
+    const until = opts.toDate || new Date().toISOString().slice(0, 10);
+    const since =
+      opts.fromDate ||
+      new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+    const metric =
+      opts.metrics || 'reach,views,accounts_engaged,total_interactions';
+    // IG insights use unix since/until for some metrics; day period with dates works for many.
+    return this.getJson<Record<string, unknown>>(
+      `https://graph.facebook.com/${version}/${opts.igUserId}/insights`,
+      {
+        access_token: opts.pageAccessToken,
+        metric,
+        period: 'day',
+        since,
+        until,
+      },
+    );
+  }
+
   async publishInstagramPost(opts: {
     igUserId: string;
     pageAccessToken: string;

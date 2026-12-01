@@ -443,6 +443,40 @@ export class TapgroFlowService implements OnModuleInit {
     );
   }
 
+  async getMetaInsights(
+    channel: SocialChannelDocument,
+    query: { fromDate?: string; toDate?: string; metrics?: string },
+  ) {
+    const token = await this.getAccessToken(channel);
+    if (channel.platform === 'facebook') {
+      if (!channel.externalPageId) {
+        throw new BadRequestException('Facebook Page id missing — reconnect');
+      }
+      return this.meta.getFacebookPageInsights({
+        pageId: channel.externalPageId,
+        pageAccessToken: token,
+        fromDate: query.fromDate,
+        toDate: query.toDate,
+        metrics: query.metrics,
+      });
+    }
+    if (channel.platform === 'instagram') {
+      if (!channel.externalIgUserId) {
+        throw new BadRequestException('Instagram user id missing — reconnect');
+      }
+      return this.meta.getInstagramInsights({
+        igUserId: channel.externalIgUserId,
+        pageAccessToken: token,
+        fromDate: query.fromDate,
+        toDate: query.toDate,
+        metrics: query.metrics,
+      });
+    }
+    throw new BadRequestException(
+      `Meta insights are only for facebook / instagram (got ${channel.platform})`,
+    );
+  }
+
   async findChannelWithTokens(id: string) {
     const channel = Types.ObjectId.isValid(id)
       ? await this.channelModel

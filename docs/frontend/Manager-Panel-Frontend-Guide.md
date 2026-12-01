@@ -6,7 +6,7 @@
 **Swagger:** `/swagger/backend`  
 **Dev harness:** `/test/social/` → **Admin** tab  
 
-Related: [Customer app guide](./Customer-Social-Frontend-Guide.md)
+Related: [Customer app guide](./Customer-Social-Frontend-Guide.md) · **[Admin Complete Social API](./Admin-Complete-Social-API.md)** (full feature/API checklist)
 
 This doc is the complete manager-panel flow for phase 1: login → Zernio settings → platforms → customers → social profiles/channels → leads → dashboard / logs.
 

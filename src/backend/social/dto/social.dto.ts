@@ -330,3 +330,30 @@ export class ReplyGbpReviewDto {
   @MaxLength(4000)
   comment: string;
 }
+
+/** Optional context when generating reply suggestions without fetching the review. */
+export class SuggestReviewReplyDto {
+  @ApiPropertyOptional({ example: 5, description: '1–5 star rating' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  rating?: number;
+
+  @ApiPropertyOptional({ example: 'Loved the facial!' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  reviewText?: string;
+
+  @ApiPropertyOptional({ example: 'Priya', description: 'Reviewer first name' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  reviewerName?: string;
+
+  @ApiPropertyOptional({ example: 'Glow Salon' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  businessName?: string;
+}

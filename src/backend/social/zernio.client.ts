@@ -330,6 +330,69 @@ export class ZernioClient {
     );
   }
 
+  // ---------- Meta / cross-platform analytics ----------
+
+  async getFacebookPageInsights(query: {
+    accountId: string;
+    fromDate?: string;
+    toDate?: string;
+    metrics?: string;
+  }) {
+    return this.call<Record<string, unknown>>(
+      'analytics.facebook',
+      false,
+      (sdk) => sdk.analytics.getFacebookPageInsights({ query }),
+    );
+  }
+
+  async getInstagramAccountInsights(query: {
+    accountId: string;
+    fromDate?: string;
+    toDate?: string;
+    metrics?: string;
+    breakdown?: string;
+  }) {
+    return this.call<Record<string, unknown>>(
+      'analytics.instagram',
+      false,
+      (sdk) =>
+        sdk.analytics.getInstagramAccountInsights({
+          query: query as never,
+        }),
+    );
+  }
+
+  async getBestTimeToPost(query?: {
+    accountId?: string;
+    platform?: string;
+    profileId?: string;
+    source?: 'all' | 'late' | 'external';
+  }) {
+    return this.call<Record<string, unknown>>(
+      'analytics.bestTime',
+      false,
+      (sdk) => sdk.analytics.getBestTimeToPost({ query }),
+    );
+  }
+
+  async getAnalyticsDashboard(query: {
+    fromDate: string;
+    toDate: string;
+    profileId?: string;
+    platform?: string;
+    recentPosts?: number;
+    compare?: 'previous_period';
+  }) {
+    return this.call<Record<string, unknown>>(
+      'analytics.dashboard',
+      false,
+      (sdk) =>
+        sdk.analytics.getAnalyticsDashboard({
+          query: query as never,
+        }),
+    );
+  }
+
   /**
    * Raw SDK (settings API key). Prefer the methods above; use this for new
    * endpoints during later phases.
