@@ -56,7 +56,7 @@ export class TapgroFlowService implements OnModuleInit {
   assertPlatformSupported(slug: string) {
     if (!(TAPGRO_OWN_PLATFORMS as readonly string[]).includes(slug)) {
       throw new BadRequestException(
-        `Platform "${slug}" is not supported in TapGro-own flow. Switch socialProvider.flowMode to zernio, or use facebook / instagram / google_business.`,
+        `Platform "${slug}" is not supported in TapGro-own flow. Switch socialProvider.flowMode to zernio, or use facebook / instagram / google_business / meta_ads.`,
       );
     }
   }
@@ -74,7 +74,11 @@ export class TapgroFlowService implements OnModuleInit {
         config.google?.redirectUri || redirectUri,
       );
     }
-    return this.meta.getAuthUrl(redirectUri, state);
+    return this.meta.getAuthUrl(
+      redirectUri,
+      state,
+      platform === 'meta_ads' ? 'ads' : 'pages',
+    );
   }
 
   async completeOAuth(opts: {
@@ -98,6 +102,14 @@ export class TapgroFlowService implements OnModuleInit {
     }
 
     const tokens = await this.meta.exchangeCode(opts.code, opts.redirectUri);
+    if (opts.platform === 'meta_ads') {
+      const accounts = await this.meta.resolveAdAccounts(tokens.accessToken);
+      return accounts.map((a) => ({
+        ...a,
+        accessToken: tokens.accessToken,
+        tokenExpiresAt: tokens.expiresAt,
+      }));
+    }
     return this.meta.resolveAccounts(
       tokens.accessToken,
       opts.platform as 'facebook' | 'instagram',

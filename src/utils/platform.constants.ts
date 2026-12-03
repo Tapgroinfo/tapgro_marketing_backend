@@ -86,6 +86,7 @@ export const TAPGRO_OWN_PLATFORMS = [
   'facebook',
   'instagram',
   'google_business',
+  'meta_ads',
 ] as const;
 export type TapgroOwnPlatform = (typeof TAPGRO_OWN_PLATFORMS)[number];
 
